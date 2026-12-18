@@ -4,7 +4,7 @@
 // ใช้ได้ทั้งเบราว์เซอร์และ Node: buildDocx(doc, { JSZip, template, output })
 import { cleanText, toThaiDigits, toArabicDigits, memoDate, orderDate, beYear, MONTHS } from './thai.js';
 
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // เว้นวรรคแบบไม่ตัดบรรทัด: กัน "น." "บาท" หลุดจากตัวเลข และกัน "พ.ศ." หลุดจากปี
 const NBSP = String.fromCharCode(160);
@@ -19,14 +19,14 @@ const glue = (s) => s
   .replace(new RegExp(`(${MONTHS.join('|')}) ([0-9๐-๙]{4})`, 'g'), `$1${NBSP}$2`)
   .replace(/([0-9๐-๙]) ?[-–] ?(?=[0-9๐-๙])/g, `$1${NBH}`);
 
-function makeText(thai) {
+export function makeText(thai) {
   // fix(): ทำความสะอาดข้อความผู้ใช้ · raw(): ข้อความที่ระบบสร้าง (คงช่องว่างไว้)
   const fix = (s) => { const t = glue(cleanText(s)); return thai ? toThaiDigits(t) : toArabicDigits(t); };
   const raw = (s) => (thai ? toThaiDigits(String(s)) : toArabicDigits(String(s)));
   return { fix, raw };
 }
 
-const t = (s) => String(s).split(NBH).map((x) => (x === '' ? '' : `<w:t xml:space="preserve">${esc(x)}</w:t>`)).join('<w:noBreakHyphen/>');
+export const t = (s) => String(s).split(NBH).map((x) => (x === '' ? '' : `<w:t xml:space="preserve">${esc(x)}</w:t>`)).join('<w:noBreakHyphen/>');
 const run = (s, rpr = '') => (s === '' ? '' : `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}${t(s)}</w:r>`);
 const label = (s) => run(s, '<w:rStyle w:val="HeadLabel"/>');
 const dotted = (s) => run(s, '<w:u w:val="dotted"/>');
@@ -34,7 +34,7 @@ const dottedTab = '<w:r><w:rPr><w:u w:val="dotted"/></w:rPr><w:tab/></w:r>';
 const para = (style, inner = '', extra = '') => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra}</w:pPr>${inner}</w:p>`;
 const lines = (v) => (Array.isArray(v) ? v : String(v ?? '').split('\n')).map((x) => String(x ?? '')).filter((x) => cleanText(x));
 
-function signBlock(signer, X) {
+export function signBlock(signer, X) {
   const name = X.fix(signer?.name || '');
   const pos = lines(signer?.position).map(X.fix);
   return [
@@ -50,7 +50,7 @@ function bodyParas(list, X, style = 'Body', keepLast = false) {
 }
 
 // ---------- บันทึกข้อความ ----------
-function memoXml(d, X) {
+export function memoXml(d, X) {
   const date = X.raw(memoDate(d.date, d.dateMode));
   const out = [
     para('MemoHead', label('ส่วนราชการ') + dotted(`  ${X.fix(d.dept)}`) + dottedTab),
@@ -71,7 +71,7 @@ function memoXml(d, X) {
 const WIDTHS = [[38, '\''], [46, 'i'], [47, '!I'], [49, '|'], [50, 'j'], [52, ',.:;'], [61, '()'], [63, '[]'], [64, 'l'], [65, '`เ'], [66, 'fๅ'], [67, '"{}'], [69, ' -r'], [76, 'tโ'], [77, 'ใ'], [78, 'ไ'], [84, 'J\\'], [86, '/'], [90, 's'], [91, '*?'], [94, 'ง'], [100, 'g'], [101, 'kาำ'], [102, 'x'], [103, 'zร'], [106, 'c'], [107, 'ธว'], [108, 'y'], [109, 'v'], [110, 'aฐ'], [112, 'EF'], [113, 'LS_'], [114, 'ะ'], [116, '$0123456789'], [117, 'Yจ'], [119, 'ฮ'], [120, 'Keย'], [121, 'BPRTขฉถฤแ'], [122, 'ฃชผฝลส'], [123, 'ซ'], [124, 'กอ'], [125, 'Vhnuดตฯ'], [126, 'คฅศ'], [127, 'o'], [128, 'Abdpqมๆ'], [129, '#'], [130, 'C'], [131, 'ฆ'], [132, '+<=>^฿'], [133, '~'], [134, 'Xน'], [135, '&'], [136, 'GZฎฏภฦ'], [137, 'บปห'], [138, 'Dท'], [140, 'ษ'], [141, 'HN'], [143, 'พฟ'], [144, '๏๐๑๒๓๔๕๖๗๘๙'], [145, 'ฬ'], [148, 'ฑ'], [149, 'U'], [156, 'OQ'], [162, 'w'], [166, 'ฌญ'], [167, '๚'], [170, 'ฒ'], [172, '@'], [174, 'ณ'], [175, 'M'], [187, '%'], [188, 'W'], [192, 'm'], [223, '๛']];const CHAR_W = new Map();
 WIDTHS.forEach(([w, cs]) => { for (const c of cs) CHAR_W.set(c, w); });
 const COMBINING = new RegExp(`[${String.fromCharCode(0x0E31)}${String.fromCharCode(0x0E34)}-${String.fromCharCode(0x0E3A)}${String.fromCharCode(0x0E47)}-${String.fromCharCode(0x0E4E)}]`);
-const textW = (s) => [...String(s)].reduce((a, c) => a + (COMBINING.test(c) ? 0 : (CHAR_W.get(c) ?? 130)), 0);
+export const textW = (s) => [...String(s)].reduce((a, c) => a + (COMBINING.test(c) ? 0 : (CHAR_W.get(c) ?? 130)), 0);
 
 const TEXT_W = 9071;                      // กว้างพื้นที่พิมพ์ A4 ขอบซ้าย 3 ขวา 2 ซม.
 const TBL_IND = 1417;                     // เริ่มตารางที่ 2.5 ซม. ตรงย่อหน้า

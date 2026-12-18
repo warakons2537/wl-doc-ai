@@ -8,7 +8,7 @@ export const ROLES = ['ประธานกรรมการ', 'รองป�
   'หัวหน้า', 'รองหัวหน้า', 'ผู้ช่วย', 'หัวหน้าเวร', 'ครูเวร'];
 // คณะที่เป็น "คณะกรรมการ" ใช้หน้าที่แบบกรรมการ ส่วนเวร/ฝ่ายงานเว้นว่างได้
 export const isCommittee = (title) => /กรรมการ/.test(String(title || ''));
-export const TYPE_NAME = { memo: 'บันทึกข้อความ', order: 'คำสั่ง' };
+export const TYPE_NAME = { memo: 'บันทึกข้อความ', order: 'คำสั่ง', claim: 'ขออนุมัติใช้เงิน+เบิก' };
 
 // ctx: { school: 'โรงเรียน...', schoolFull, director: {name, position[]}, me: {name, position[]} }
 export function blankDoc(type, ctx) {

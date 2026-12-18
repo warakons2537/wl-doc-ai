@@ -27,10 +27,11 @@ export async function myProfile(uid) {
 
 // ---------- ประวัติเอกสาร ----------
 // เฉพาะเอกสารของผู้ใช้เอง (ผู้ดูแลระบบอ่านของทุกคนได้ตามสิทธิ์ในฐานข้อมูล แต่หน้านี้แสดงเฉพาะของตนเอง)
-export const listDocs = (uid) => run(client.from('docai_documents').select('id,doc_type,subject,updated_at').eq('created_by', uid).order('updated_at', { ascending: false }).limit(200));
+export const listDocs = (uid) => run(client.from('docai_documents').select('id,doc_type,subject,updated_at,kind:data->>type').eq('created_by', uid).order('updated_at', { ascending: false }).limit(200));
 export async function getDoc(id) { return (await run(client.from('docai_documents').select('*').eq('id', id).limit(1)))[0] || null; }
-export async function saveDoc(id, doc) {
-  const row = { doc_type: doc.type, subject: String(doc.subject || '').slice(0, 300), data: doc };
+// ชุดขออนุมัติใช้เงิน (type 'claim') เก็บเป็น doc_type 'memo' (ตารางรับเฉพาะ memo/order) แยกด้วย data.type
+export async function saveDoc(id, doc, subject = doc.subject) {
+  const row = { doc_type: doc.type === 'order' ? 'order' : 'memo', subject: String(subject || '').slice(0, 300), data: doc };
   if (id) {
     const got = (await run(client.from('docai_documents').update(row).eq('id', id).select('id')))[0]?.id;
     if (got) return got;              // แถวถูกลบจากเครื่องอื่น: บันทึกเป็นเอกสารใหม่แทน ไม่ให้งานหาย

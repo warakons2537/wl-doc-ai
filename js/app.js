@@ -1,9 +1,11 @@
 // WL เอกสาร AI — ร่างบันทึกข้อความและคำสั่ง โรงเรียนบ้านวังลึก(ยุวนาฏชนูทิศ)
-import * as db from './db.js';
-import { buildDocx } from './docx.js';
+import * as db from './db.js?v=2';
+import { buildDocx } from './docx.js?v=2';
 import { cleanText } from './thai.js';
-import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js';
+import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder } from './claim.js?v=2';
+import { drawClaimEditor, claimTitle } from './claim-ui.js?v=2';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -164,8 +166,11 @@ function goHome() {
     <section class="card">
       <h2>ร่างเอกสารใหม่</h2>
       <div class="seg" role="tablist">
-        ${['memo', 'order'].map((t) => `<button role="tab" aria-selected="${S.type === t}" class="${S.type === t ? 'on' : ''}" data-type="${t}">${TYPE_NAME[t]}</button>`).join('')}
+        ${['memo', 'order', 'claim'].map((t) => `<button role="tab" aria-selected="${S.type === t}" class="${S.type === t ? 'on' : ''}" data-type="${t}">${TYPE_NAME[t]}</button>`).join('')}
       </div>
+      ${S.type === 'claim' ? `<p class="muted small">ชุดเอกสารพานักเรียนไปแข่งขันหรือไปราชการ: บันทึกขออนุมัติใช้เงิน หน้าความเห็น/อนุมัติ ประมาณการ แผนที่ระยะทาง และชุดเบิกค่าเดินทาง (แบบ ๘๗๐๘ บก ๑๑๑ หลักฐานการจ่ายเงิน) กรอกข้อมูลครั้งเดียว ระบบเรียงหน้าและคำนวณยอดให้</p>
+      <button class="btn primary" id="newclaim">เริ่มกรอกชุดเอกสาร</button>
+    </section>` : `
       <textarea id="brief" rows="4" placeholder="${esc(ph)}">${esc(S.brief)}</textarea>
       <div class="chips">
         ${S.selForm ? `<span class="chip">แบบฟอร์ม: ${esc(S.selForm.name)} <button data-x="form" aria-label="เอาออก">×</button></span>` : ''}
@@ -192,7 +197,7 @@ function goHome() {
             <button class="btn small" data-ai="${f.id}">ให้ AI กรอก</button>
           </li>`).join('')}
       </ul>
-    </section>
+    </section>`}
 
     <section class="card">
       <h2>สรุปหนังสือที่ได้รับ</h2>
@@ -208,11 +213,14 @@ function goHome() {
     <section class="card" id="recent"><h2>เอกสารล่าสุด</h2><p class="muted small">กำลังโหลด…</p></section>
   </main>`;
   bindTop();
-  $$('[data-type]').forEach((b) => { b.onclick = () => { S.brief = $('#brief').value; S.type = b.dataset.type; S.selForm = null; goHome(); }; });
+  $$('[data-type]').forEach((b) => { b.onclick = () => { if ($('#brief')) S.brief = $('#brief').value; S.type = b.dataset.type; S.selForm = null; goHome(); }; });
+  if (S.type === 'claim') {
+    $('#newclaim').onclick = () => openDoc(blankClaim(S.ctx, S.people), null);
+    bindSummary(); loadRecent(); return;
+  }
   $('#brief').oninput = (e) => { S.brief = e.target.value; };
   $('#web').onchange = (e) => { S.web = e.target.checked; };
   $$('[data-x]').forEach((b) => { b.onclick = () => { S[b.dataset.x === 'form' ? 'selForm' : 'attach'] = null; goHome(); }; });
-  $('#sumtext').oninput = (e) => { S.sumText = e.target.value; };
   $('#attach').onchange = guard(async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try { S.attach = await prepareFile(f); } finally { e.target.value = ''; }
@@ -249,6 +257,12 @@ function goHome() {
     openDoc(doc, null);
     toast('ร่างเสร็จแล้ว ตรวจและแก้ได้ทุกช่อง');
   });
+  bindSummary();
+  loadRecent();
+}
+
+function bindSummary() {
+  $('#sumtext').oninput = (e) => { S.sumText = e.target.value; };
   $('#sumfile').onchange = guard(async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try { S.sumFile = await prepareFile(f); } finally { e.target.value = ''; }
@@ -263,7 +277,6 @@ function goHome() {
     if ((S.sumText || '').trim() === pasted) S.sumText = '';
     if (S.view === 'home') goSummary();
   });
-  loadRecent();
 }
 
 async function loadRecent() {
@@ -277,7 +290,7 @@ async function loadRecent() {
   } catch (e) { box.innerHTML = `<h2>เอกสารล่าสุด</h2><p class="muted small">${esc(e.message)}</p>`; }
 }
 const fmtTime = (iso) => new Date(iso).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
-const docRow = (r) => `<li><button class="doc-open" data-id="${esc(r.id)}"><span class="tag ${r.doc_type === 'order' ? 'order' : 'memo'}">${TYPE_NAME[r.doc_type] || ''}</span><b>${esc(r.subject || '(ยังไม่มีเรื่อง)')}</b><small>${fmtTime(r.updated_at)}</small></button></li>`;
+const docRow = (r) => `<li><button class="doc-open" data-id="${esc(r.id)}"><span class="tag ${r.doc_type === 'order' ? 'order' : r.kind === 'claim' ? 'claim' : 'memo'}">${TYPE_NAME[r.kind === 'claim' ? 'claim' : r.doc_type] || ''}</span><b>${esc(r.subject || '(ยังไม่มีเรื่อง)')}</b><small>${fmtTime(r.updated_at)}</small></button></li>`;
 function bindDocRows(root) {
   $$('[data-id]', root).forEach((b) => {
     b.onclick = guard(async () => { const row = await db.getDoc(b.dataset.id); if (!row) throw new Error('ไม่พบเอกสารนี้'); openDoc(row.data, row.id); });
@@ -390,7 +403,10 @@ function openDoc(doc, id) {
   drawEditor(); showSave(); preview(true);
 }
 
-const hasContent = (d) => !!d && (!!cleanText(d.subject) || (d.paras || []).some((p) => cleanText(p)));
+const hasContent = (d) => !!d && (d.type === 'claim'
+  ? !!((d.trips || []).length || (d.claims || []).length || cleanText(d.project) || cleanText(d.eventName))
+  : (!!cleanText(d.subject) || (d.paras || []).some((p) => cleanText(p))));
+const docSubject = (d) => (d.type === 'claim' ? claimTitle(d) : d.subject);
 async function leaveEditor(next) {
   if (S.view === 'editor') {
     if (S.saveState === 'error') S.saveState = 'dirty';
@@ -413,7 +429,12 @@ function paraList(kind, arr, ph) {
     <button class="btn ghost small" data-add="${kind}">+ เพิ่มย่อหน้า</button>`;
 }
 
+// ตัวแก้ชุดขออนุมัติใช้เงิน + เบิกค่าเดินทาง (claim-ui.js) · ไม่มีกล่อง AI แก้/ตรวจภาษา
 function drawEditor() {
+  if (S.doc.type === 'claim') {
+    drawClaimEditor($('#edit'), { doc: () => S.doc, people: S.people, norm, findPerson, changed, pushUndo, guard, confirm: (m) => confirm(m) });
+    return;
+  }
   const d = S.doc;
   const isOrder = d.type === 'order';
   const signers = S.people.map((p, i) => `<option value="${i}" ${norm(p.name) === norm(d.signer?.name) ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
@@ -594,7 +615,7 @@ async function saveNow() {
   S.saveState = 'saving'; showSave();
   saving = (async () => {
     try {
-      const id = await db.saveDoc(S.docId, d);
+      const id = await db.saveDoc(S.docId, d, docSubject(d));
       if (S.doc === d) { S.docId = id; if (S.saveState === 'saving') S.saveState = 'saved'; }
     } catch (e) {
       if (S.doc === d) S.saveState = 'error';
@@ -615,7 +636,18 @@ async function template(type) {
   }
   return tplCache[type];
 }
-const makeBlob = async () => buildDocx(S.doc, { JSZip: window.JSZip, template: await template(S.doc.type), output: 'blob' });
+const makeBlob = async () => (S.doc.type === 'claim'
+  ? buildClaimDocx(S.doc, { JSZip: window.JSZip, template: await template('memo'), output: 'blob' })
+  : buildDocx(S.doc, { JSZip: window.JSZip, template: await template(S.doc.type), output: 'blob' }));
+const rulesOf = (d) => (d.type === 'claim' ? checkClaim(d) : checkDoc(d));
+// ช่องเลือกในแบบฟอร์มใช้สัญลักษณ์ Wingdings ของ Word: ในตัวอย่างบนเว็บ (เช่น iPhone ที่ไม่มีฟอนต์นี้) แสดงเป็นอักขระทั่วไปแทน
+const SYM = { '\uF0FE': '\u2611\uFE0E', '\uF0A8': '\u2610\uFE0E', '\uF0A1': '\u25CB\uFE0E' };
+function fixSymbols(root) {
+  root.querySelectorAll('span').forEach((el) => {
+    if (el.childElementCount || !SYM[el.textContent]) return;
+    el.textContent = SYM[el.textContent]; el.style.fontFamily = '"DejaVu Sans", "Segoe UI Symbol", "Apple Symbols", sans-serif';
+  });
+}
 
 async function preview(force) {
   const box = $('#pv'); if (!box) return;
@@ -629,6 +661,7 @@ async function preview(force) {
     await window.docx.renderAsync(blob, tmp, null, { inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: true, renderHeaders: true, renderFooters: true, useBase64URL: true, experimental: true });
     if (seq !== pvSeq) return;
     tmp.querySelectorAll('wbr').forEach((w) => w.replaceWith(String.fromCharCode(0x2011)));
+    fixSymbols(tmp);
     box.replaceChildren(...tmp.childNodes);
     fitPreview();
   } catch (e) { console.error(e); box.innerHTML = `<p class="muted center">${esc(e.message)}</p>`; }
@@ -644,10 +677,10 @@ function fitPreview() {
 async function download() {
   await saveNow();
   let issues = [];
-  try { issues = checkDoc(S.doc).filter((x) => x.level === 'error'); } catch (e) { console.error(e); }
+  try { issues = rulesOf(S.doc).filter((x) => x.level === 'error'); } catch (e) { console.error(e); }
   if (issues.length && !confirm(`ยังมีจุดที่ต้องแก้:\n- ${issues.map((x) => x.msg).join('\n- ')}\n\nดาวน์โหลดไปก่อนหรือไม่?`)) return;
   const blob = await makeBlob();
-  const name = `${TYPE_NAME[S.doc.type]} ${cleanText(S.doc.subject) || 'ไม่มีเรื่อง'}`.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80).trim();
+  const name = (S.doc.type === 'claim' ? claimTitle(S.doc) : `${TYPE_NAME[S.doc.type]} ${cleanText(S.doc.subject) || 'ไม่มีเรื่อง'}`).replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80).trim();
   // iPhone/iPad (โดยเฉพาะเมื่อเปิดจากไอคอนหน้าจอโฮม): ใช้เมนูแชร์เพื่อบันทึกลงแอปไฟล์หรือส่งต่อ
   const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (iOS && navigator.canShare) {
@@ -677,7 +710,8 @@ function shareSheet(f) {
 
 // ------------------------------------------------------------------ แผงตรวจเอกสาร
 function openCheck(aiIssues = null) {
-  const rules = checkDoc(S.doc);
+  const isClaim = S.doc.type === 'claim';
+  const rules = rulesOf(S.doc);
   const icon = { error: '●', warn: '▲', info: 'i' };
   const ruleHtml = rules.length ? rules.map((x, i) => `<li class="${x.level}"><span class="ic">${icon[x.level]}</span><span class="msg">${esc(x.msg)}</span>${x.fix ? `<button class="btn small" data-fix="${i}">แก้ให้</button>` : ''}</li>`).join('')
     : '<li class="ok"><span class="ic">✓</span><span class="msg">รูปแบบครบตามที่ตรวจได้</span></li>';
@@ -686,9 +720,10 @@ function openCheck(aiIssues = null) {
     : '<li class="ok"><span class="ic">✓</span><span class="msg">AI ไม่พบคำผิดหรือภาษาที่ควรแก้</span></li>';
   $('#sheet').innerHTML = `<div class="sheet-bg" id="sbg"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="ตรวจเอกสาร" tabindex="-1">
     <div class="row between"><h3>ตรวจเอกสาร</h3><button class="btn ghost small" id="sclose">ปิด</button></div>
-    <h4>รูปแบบตามระเบียบ</h4><ul class="issues">${ruleHtml}</ul>
-    <h4>คำผิดและภาษา (AI)</h4>
-    ${aiIssues === null ? '<button class="btn primary" id="aiproof">ให้ AI ตรวจคำผิดและภาษา</button>' : `<ul class="issues">${aiHtml}</ul>`}
+    ${isClaim ? `<h4>ลำดับหน้าในไฟล์</h4><ol class="pages">${pageOrder(S.doc).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+    <h4>${isClaim ? 'ความครบถ้วนและความสอดคล้องข้ามหน้า' : 'รูปแบบตามระเบียบ'}</h4><ul class="issues">${ruleHtml}</ul>
+    ${isClaim ? '' : `<h4>คำผิดและภาษา (AI)</h4>
+    ${aiIssues === null ? '<button class="btn primary" id="aiproof">ให้ AI ตรวจคำผิดและภาษา</button>' : `<ul class="issues">${aiHtml}</ul>`}`}
   </div>`;
   const close = () => { const sh = $('#sheet'); if (sh) sh.innerHTML = ''; document.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };

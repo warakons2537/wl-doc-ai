@@ -1,0 +1,323 @@
+// ตัวแก้ชุดเอกสาร "ขออนุมัติใช้เงิน + เบิกค่าเดินทาง" (แยกจาก app.js เพื่อไม่แตะตัวแก้บันทึกข้อความ/คำสั่งเดิม)
+import { cleanText } from './thai.js';
+import {
+  FUNDS, KINDS, blankTrip, claimFromTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
+  memoAuto, fmtNum, shortDate, pageOrder,
+} from './claim.js?v=2';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $$ = (s, r) => [...r.querySelectorAll(s)];
+const NUM = 'inputmode="decimal" class="num"';
+
+const F = (label, inner, cls = '') => `<label class="field ${cls}"><span>${label}</span>${inner}</label>`;
+const I = (p, v, ph = '', extra = '') => `<input data-p="${p}" value="${esc(v)}" placeholder="${esc(ph)}" ${extra}>`;
+const T = (p, v, rows = 2, ph = '', extra = '') => `<textarea data-p="${p}" rows="${rows}" placeholder="${esc(ph)}" ${extra}>${esc(v)}</textarea>`;
+const D = (p, v) => `<input type="date" data-p="${p}" value="${esc(v)}">`;
+const SEL = (p, v, opts) => `<select data-p="${p}">${opts.map(([k, l]) => `<option value="${esc(k)}" ${String(v) === String(k) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+const CHK = (p, v, label) => `<label class="check"><input type="checkbox" data-p="${p}" ${v ? 'checked' : ''}> ${label}</label>`;
+const BTN = (attr, label, cls = 'ghost small') => `<button class="btn ${cls}" ${attr}>${label}</button>`;
+const TOOLS = (kind, i, n) => `<span class="tools row-tools">
+  <button data-mv="${kind}:${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="ย้ายขึ้น">↑</button>
+  <button data-mv="${kind}:${i}:1" ${i === n - 1 ? 'disabled' : ''} aria-label="ย้ายลง">↓</button>
+  <button data-rm="${kind}:${i}" aria-label="ลบ">✕</button></span>`;
+
+// รายชื่อครู: ชื่อ + ตำแหน่ง · นักเรียน: ชื่ออย่างเดียว
+function personList(base, arr, withPos, addLabel) {
+  return `<div class="plist">${(arr || []).map((x, i) => `<div class="prow ${withPos ? '' : 'one'}">
+      <span class="num-i">${i + 1}.</span>
+      ${I(`${base}.${i}.name`, x.name, 'ชื่อ-สกุล', `${withPos ? 'list="cpeople" class="p-name"' : ''} aria-label="ชื่อ ลำดับ ${i + 1}"`)}
+      ${withPos ? I(`${base}.${i}.position`, x.position, 'ตำแหน่ง', `class="p-pos" aria-label="ตำแหน่ง ลำดับ ${i + 1}"`) : ''}
+      ${TOOLS(base, i, arr.length)}</div>`).join('')}
+    ${BTN(`data-addp="${base}"`, addLabel)}</div>`;
+}
+
+function memoCard(d, H) {
+  const auto = memoAuto(d);
+  const signers = H.people.map((p, i) => `<option value="${i}" ${H.norm(p.name) === H.norm(d.signer?.name) ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  return `<div class="card"><h3>บันทึกข้อความขออนุมัติใช้เงิน</h3>
+    ${F('ส่วนราชการ', I('dept', d.dept))}
+    ${F('ที่', I('no', d.no, 'เว้นว่างได้ (จะเป็นเส้นประให้เขียนเอง)'))}
+    <div class="grid2">${F('วันที่', D('date', d.date))}
+      ${F('รูปแบบวันที่', SEL('dateMode', d.dateMode, [['full', 'ระบุวันที่เต็ม'], ['month', 'เว้นช่องวันที่ไว้เขียนเอง']]))}</div>
+    ${F('เรียน', I('to', d.to))}
+    ${CHK('memoAuto', d.memoAuto, 'ให้ระบบเขียนเรื่องและเนื้อหาจากข้อมูลโครงการและการเดินทาง')}
+    ${d.memoAuto
+    ? `<div class="auto-box" data-info="memo"><b>เรื่อง</b> ${esc(auto.subject)}<br>${auto.paras.map((p) => esc(p)).join('<br>')}</div>
+       <p class="muted small">ต้องการแก้ถ้อยคำเอง ให้เอาเครื่องหมายออก ระบบจะคัดข้อความนี้ไปให้แก้ต่อ</p>`
+    : `${F('เรื่อง', T('subject', d.subject, 2))}
+       ${(d.paras || []).map((p, i) => `<div class="para">${T(`paras.${i}`, p, 4)}${TOOLS('paras', i, d.paras.length)}</div>`).join('')}
+       ${BTN('data-addline="paras"', '+ เพิ่มย่อหน้า')}`}
+    ${F('ย่อหน้าท้าย', T('closing.0', (d.closing || [])[0] || '', 1))}
+    <h4>ผู้เสนอ (ผู้ลงนามบันทึก)</h4>
+    ${F('เลือกจากรายชื่อ', `<select id="csigner"><option value="">— พิมพ์เอง —</option>${signers}</select>`)}
+    <div class="grid2">${F('ชื่อ', I('signer.name', d.signer?.name))}${F('ตำแหน่ง', I('signer.position.0', (d.signer?.position || [])[0] || ''))}</div>
+  </div>`;
+}
+
+function projectCard(d) {
+  return `<div class="card"><h3>โครงการและงบประมาณ</h3>
+    ${F('โครงการ (ไม่ต้องพิมพ์คำว่า โครงการ)', I('project', d.project))}
+    ${F('กิจกรรม (ไม่ต้องพิมพ์คำว่า กิจกรรม)', I('activity', d.activity))}
+    ${F('ใช้เงินเพื่อ', I('purpose', d.purpose, 'เช่น การพานักเรียนเข้าร่วมการแข่งขัน'))}
+    ${F('ชื่องาน/รายการ', T('eventName', d.eventName, 2))}
+    ${F('รายการที่เข้าร่วม (ถ้ามี)', T('eventItems', d.eventItems, 2))}
+    <div class="grid2">${F('ปีการศึกษา', I('schoolYear', d.schoolYear, '2569', NUM))}${F('ปีงบประมาณ', I('budgetYear', d.budgetYear, '2570', NUM))}</div>
+    <h4>หนังสืออ้างอิง</h4>
+    ${F('จากหน่วยงาน (ชื่อเต็ม)', I('refOrg', d.refOrg))}
+    <div class="grid2">${F('ชื่อย่อหน่วยงาน', I('refShort', d.refShort, 'เช่น สพป.สุโขทัย เขต 2'))}${F('เลขที่หนังสือ', I('refNo', d.refNo, 'เช่น ศธ 04159/ว 4096'))}</div>
+    ${F('ลงวันที่', D('refDate', d.refDate))}
+    <h4>เงินที่ใช้</h4>
+    <div class="grid2">${F('ประเภทเงิน', SEL('fund', d.fund, FUNDS.map((f) => [f[0], f[1]])))}
+      ${d.fund === 'other' ? F('ระบุชื่อเงิน', I('fundOther', d.fundOther)) : '<span></span>'}</div>
+    <div class="grid2">${F('งบที่ได้รับจัดสรร (บาท)', I('allocated', d.allocated, '', NUM))}${F('เงินคงเหลือก่อนใช้ครั้งนี้ (บาท)', I('remainingBefore', d.remainingBefore, '', NUM))}</div>
+    ${CHK('prefillBudget', d.prefillBudget, 'เติมยอดเงินในหน้าความเห็นของงานแผนงานให้ (เอาออก = เว้นให้เขียนเอง)')}
+    <div class="sum-line" data-info="budget"></div>
+    <h4>อัตราและรถที่ใช้</h4>
+    <div class="grid3">${F('เบี้ยเลี้ยงครู/คน/วัน', I('rates.teacher', d.rates?.teacher, '', NUM))}${F('เบี้ยเลี้ยงนักเรียน/คน/วัน', I('rates.student', d.rates?.student, '', NUM))}${F('ค่าน้ำมัน บาท/กม.', I('rates.perKm', d.rates?.perKm, '', NUM))}</div>
+    <div class="grid2">${F('ทะเบียนรถ', I('plate', d.plate, 'เช่น กง 8194'))}${F('จังหวัดของทะเบียน', I('plateProvince', d.plateProvince))}</div>
+    ${F('ต้นทาง (สถานที่ออกเดินทาง)', I('fromPlace', d.fromPlace))}
+    <div class="grid2">${F('อำเภอ', I('district', d.district))}${F('จังหวัด', I('province', d.province))}</div>
+    ${F('สังกัด (ใช้ในหลักฐานการจ่ายเงิน)', I('affiliation', d.affiliation))}
+  </div>`;
+}
+
+function tripCard(d) {
+  const trips = d.trips || [];
+  return `<div class="card"><h3>การเดินทาง (หนึ่งรายการต่อวัน)</h3>
+    <p class="muted small">ใช้สร้างประมาณการ หน้าแผนที่ และชุดเบิกค่าเดินทาง</p>
+    ${F('คำนำหน้าหัวข้อแผนที่', I('mapPrefix', d.mapPrefix))}
+    ${trips.map((tr, i) => `<div class="group trip">
+      <div class="row between"><b>การเดินทางที่ ${i + 1}</b>${TOOLS('trips', i, trips.length)}</div>
+      <div class="grid2">${F('วันที่เดินทาง', D(`trips.${i}.date`, tr.date))}${F('ระยะทางไป-กลับ (กม.)', I(`trips.${i}.km`, tr.km, '', NUM))}</div>
+      ${F('ชื่อย่อในประมาณการ', I(`trips.${i}.label`, tr.label, 'เช่น คณิตศาสตร์'))}
+      ${F('หัวข้อแผนที่/รายการ', I(`trips.${i}.title`, tr.title, 'เช่น รายการการแข่งขันอัจฉริยภาพทางคณิตศาสตร์'))}
+      ${F('สถานที่ไป (ชื่อเต็ม)', I(`trips.${i}.venue`, tr.venue, 'เช่น โรงเรียน... อำเภอ... จังหวัด...'))}
+      <h4>ครูที่เดินทาง</h4>${personList(`trips.${i}.teachers`, tr.teachers, true, '+ เพิ่มครู')}
+      <h4>นักเรียน</h4>${personList(`trips.${i}.students`, tr.students, false, '+ เพิ่มนักเรียน')}
+      <h4>ภาพแผนที่ระยะทาง</h4>
+      ${tr.map?.src ? `<img class="map-thumb" src="${esc(tr.map.src)}" alt="แผนที่ ${i + 1}">` : '<p class="muted small">ยังไม่มีภาพ (ในไฟล์จะเป็นกรอบว่างให้วางภาพเอง)</p>'}
+      <div class="row wrap"><label class="btn small"><input type="file" accept="image/*" data-map="${i}" hidden>${tr.map?.src ? 'เปลี่ยนภาพ' : 'เลือกภาพแผนที่'}</label>
+        ${tr.map?.src ? BTN(`data-unmap="${i}"`, 'เอาภาพออก') : ''}</div>
+    </div>`).join('')}
+    ${BTN('data-addtrip="1"', '+ เพิ่มการเดินทาง', 'small')}
+  </div>`;
+}
+
+function extrasCard(d) {
+  const ex = d.extras || [];
+  return `<div class="card"><h3>รายการค่าใช้จ่ายอื่นในประมาณการ</h3>
+    <p class="muted small">ค่าเบี้ยเลี้ยงและค่าน้ำมันคำนวณจากการเดินทางให้แล้ว เพิ่มเฉพาะรายการอื่น</p>
+    ${ex.map((x, i) => `<div class="group">
+      <div class="row between">${I(`extras.${i}.name`, x.name, 'ชื่อรายการ', 'class="grow"')}${TOOLS('extras', i, ex.length)}</div>
+      <div class="grid4">${F('จำนวน', I(`extras.${i}.qty`, x.qty, '', NUM))}${F('หน่วย', I(`extras.${i}.unit`, x.unit))}${F('ราคา/หน่วย', I(`extras.${i}.price`, x.price, '', NUM))}${F('หมวด', SEL(`extras.${i}.kind`, x.kind || 'use', KINDS))}</div>
+    </div>`).join('')}
+    ${BTN('data-addextra="1"', '+ เพิ่มรายการ')}
+    <div class="sum-line" data-info="estimate"></div>
+  </div>`;
+}
+
+function signersCard(d) {
+  const s = d.signers || {};
+  const row = (k, label) => `<h4>${label}</h4><div class="grid2">${F('ชื่อ', I(`signers.${k}.name`, s[k]?.name, '', 'list="cpeople"'))}${F('ตำแหน่ง', I(`signers.${k}.position`, s[k]?.position))}</div>`;
+  return `<div class="card"><h3>ผู้ลงความเห็นและผู้อนุมัติ</h3>
+    ${row('plan', 'งานแผนงาน')}${row('supply', 'งานพัสดุ')}${row('finance', 'งานการเงิน')}${row('budgetHead', 'หัวหน้ากลุ่มงานบริหารงบประมาณ')}${row('director', 'ผู้อำนวยการ')}
+    ${F('ยศหรือคำนำหน้าผู้อำนวยการ (ถ้ามี)', I('signers.director.rank', s.director?.rank, 'เช่น ว่าที่ร้อยเอก'))}
+  </div>`;
+}
+
+function claimCard(d) {
+  const trips = d.trips || [];
+  const claims = d.claims || [];
+  const free = trips.filter((tr) => !claims.some((c) => c.tripId === tr.id));
+  const where = [['school', 'โรงเรียน'], ['home', 'บ้านพัก']];
+  return `<div class="card"><h3>ชุดเบิกค่าเดินทาง (แบบ ๘๗๐๘ · บก ๑๑๑ · หลักฐานการจ่ายเงิน)</h3>
+    <p class="muted small">หนึ่งชุดต่อการเดินทางหนึ่งวัน ข้อมูลดึงจากช่วงขออนุมัติ แก้ต่อได้ทุกช่อง</p>
+    ${claims.map((c, i) => {
+    const tr = trips.find((x) => x.id === c.tripId);
+    const p = `claims.${i}`;
+    return `<div class="group claim">
+      <div class="row between"><b>ชุดเบิก ${i + 1}${tr ? ` · ${esc(shortDate(tr.date))} ${esc(cleanText(tr.label))}` : ' · ไม่พบการเดินทางที่อ้างถึง'}</b>${TOOLS('claims', i, claims.length)}</div>
+      ${tr ? BTN(`data-repull="${i}"`, 'ดึงข้อมูลจากการเดินทางอีกครั้ง') : ''}
+      <div class="sum-line" data-info="claim:${i}"></div>
+      <div class="grid2">${F('วันที่เขียนแบบ ๘๗๐๘', D(`${p}.date`, c.date))}${F('ลงวันที่ของบันทึกที่อนุมัติ', D(`${p}.orderDate`, c.orderDate))}</div>
+      ${F('ตามคำสั่ง/บันทึก', I(`${p}.orderText`, c.orderText))}
+      <div class="grid2">${F('ผู้ขอเบิก', I(`${p}.requester.name`, c.requester?.name, '', 'list="cpeople"'))}${F('ตำแหน่ง', I(`${p}.requester.position`, c.requester?.position))}</div>
+      ${F('ไปปฏิบัติราชการ', T(`${p}.mission`, c.mission, 2))}
+      ${F('สถานที่ (ในแบบ ๘๗๐๘)', I(`${p}.toPlace`, c.toPlace))}
+      ${F('สถานที่ชื่อเต็ม (ใน บก ๑๑๑)', I(`${p}.toPlaceFull`, c.toPlaceFull))}
+      <div class="grid3">${F('ออกเดินทางจาก', SEL(`${p}.departFrom`, c.departFrom, where))}${F('วันที่ไป', D(`${p}.departDate`, c.departDate))}${F('เวลาไป', I(`${p}.departTime`, c.departTime, '07.30'))}</div>
+      <div class="grid3">${F('กลับถึง', SEL(`${p}.returnTo`, c.returnTo, where))}${F('วันที่กลับ', D(`${p}.returnDate`, c.returnDate))}${F('เวลากลับ', I(`${p}.returnTime`, c.returnTime, '16.30'))}</div>
+      ${F('ขอเบิกสำหรับ', SEL(`${p}.forWhom`, c.forWhom, [['self', 'ข้าพเจ้า'], ['group', 'คณะเดินทาง']]))}
+      <h4>ครู</h4>${personList(`${p}.teachers`, c.teachers, true, '+ เพิ่มครู')}
+      <h4>นักเรียน</h4>${personList(`${p}.students`, c.students, false, '+ เพิ่มนักเรียน')}
+      <div class="grid3">${F('เบี้ยเลี้ยงครู', I(`${p}.teacherRate`, c.teacherRate, '', NUM))}${F('เบี้ยเลี้ยงนักเรียน', I(`${p}.studentRate`, c.studentRate, '', NUM))}${F('จำนวนวัน', I(`${p}.mealDays`, c.mealDays, '', NUM))}</div>
+      <div class="grid3">${F('ระยะทางไป-กลับ (กม.)', I(`${p}.km`, c.km, '', NUM))}${F('บาท/กม.', I(`${p}.perKm`, c.perKm, '', NUM))}${F('จำนวนคัน', I(`${p}.cars`, c.cars, '', NUM))}</div>
+      <div class="grid3">${F('ค่าที่พัก ประเภท', I(`${p}.lodgingType`, c.lodgingType, '-'))}${F('จำนวนวัน', I(`${p}.lodgingDays`, c.lodgingDays, '-', NUM))}${F('รวม (บาท)', I(`${p}.lodgingAmount`, c.lodgingAmount, '-', NUM))}</div>
+      <div class="grid2">${F('ค่าใช้จ่ายอื่น', I(`${p}.otherText`, c.otherText, '-'))}${F('จำนวนเงิน (บาท)', I(`${p}.otherAmount`, c.otherAmount, '-', NUM))}</div>
+      ${F('หลักฐานการจ่ายที่แนบ (ฉบับ)', I(`${p}.docs`, c.docs, '', NUM))}
+      <h4>สัญญายืมเงิน (ไม่มีให้ใส่ -)</h4>
+      <div class="grid2">${F('เลขที่', I(`${p}.loanNo`, c.loanNo))}${F('วันที่', I(`${p}.loanDate`, c.loanDate))}</div>
+      <div class="grid2">${F('ชื่อผู้ยืม', I(`${p}.loanName`, c.loanName))}${F('จำนวนเงิน', I(`${p}.loanAmount`, c.loanAmount))}</div>
+      <h4>หมายเหตุในแบบ ๘๗๐๘ หน้า ๒</h4>
+      ${CHK(`${p}.notesAuto`, c.notesAuto, 'ให้ระบบเขียนหมายเหตุให้')}
+      ${c.notesAuto ? `<div class="auto-box" data-info="notes:${i}"></div>`
+    : T(`${p}.notes`, (c.notes || []).join('\n'), 4, 'หนึ่งบรรทัดต่อหนึ่งข้อ', 'data-lines="1"')}
+      <h4>หมายเหตุใน บก ๑๑๑</h4>
+      ${CHK(`${p}.bkNoteAuto`, c.bkNoteAuto, 'ใช้ "ขอเบิกเพียง ... บาท" ตามค่าพาหนะ')}
+      ${c.bkNoteAuto ? '' : I(`${p}.bkNote`, c.bkNote)}
+    </div>`;
+  }).join('')}
+    ${free.length ? `<div class="row wrap"><select id="newclaim">${free.map((tr) => `<option value="${esc(tr.id)}">${esc(`${shortDate(tr.date) || 'ยังไม่ระบุวันที่'} ${cleanText(tr.label)}`)}</option>`).join('')}</select>
+      ${BTN('data-addclaim="1"', '+ สร้างชุดเบิกจากการเดินทางนี้', 'small')}</div>`
+    : (trips.length ? '<p class="muted small">ทุกการเดินทางมีชุดเบิกแล้ว</p>' : '<p class="muted small">เพิ่มการเดินทางก่อน แล้วจึงสร้างชุดเบิก</p>')}
+  </div>`;
+}
+
+export function drawClaimEditor(root, H) {
+  const d = H.doc();
+  const A = d.parts !== 'b'; const B = d.parts !== 'a';
+  root.innerHTML = `
+    <div class="card"><h3>ชุดเอกสารที่ต้องการ</h3>
+      ${F('สร้างส่วนใด', SEL('parts', d.parts, [['all', 'ทั้งชุด (ขออนุมัติใช้เงิน + เบิกค่าเดินทาง)'], ['a', 'เฉพาะขออนุมัติใช้เงิน'], ['b', 'เฉพาะเบิกค่าเดินทาง']]))}
+      <details class="order"><summary>ลำดับหน้าในไฟล์</summary><ol data-info="order"></ol></details>
+    </div>
+    ${A ? memoCard(d, H) : ''}
+    ${projectCard(d)}
+    ${tripCard(d)}
+    ${A ? extrasCard(d) + signersCard(d) : ''}
+    ${B ? claimCard(d) : ''}
+    <datalist id="cpeople">${H.people.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
+  bindClaimEditor(root, H);
+  updateInfo(root, d);
+}
+
+// ข้อมูลคำนวณที่แสดงในตัวแก้ (อัปเดตทุกครั้งที่พิมพ์ โดยไม่วาดตัวแก้ใหม่)
+function updateInfo(root, d) {
+  const set = (k, html) => { const el = root.querySelector(`[data-info="${k}"]`); if (el) el.innerHTML = html; };
+  const rows = estimateRows(d);
+  set('estimate', `รวมประมาณการ <b>${fmtNum(estimateTotal(d))}</b> บาท (${rows.length} รายการ)`);
+  const rem = remainingAfter(d);
+  set('budget', `ใช้ครั้งนี้ <b>${fmtNum(estimateTotal(d))}</b> บาท · คงเหลือหลังใช้ <b class="${rem < 0 ? 'bad' : ''}">${fmtNum(rem)}</b> บาท`);
+  if (d.memoAuto && d.parts !== 'b') {
+    const a = memoAuto(d);
+    set('memo', `<b>เรื่อง</b> ${esc(a.subject)}<br>${a.paras.map((p) => esc(p)).join('<br>')}`);
+  }
+  set('order', pageOrder(d).map((x) => `<li>${esc(x)}</li>`).join(''));
+  (d.claims || []).forEach((c, i) => {
+    const k = claimCalc(d, c);
+    set(`claim:${i}`, `รวมเบิก <b>${fmtNum(k.total)}</b> บาท · เบี้ยเลี้ยง ${fmtNum(k.meals)} · ค่าพาหนะ ${fmtNum(k.vehicle)}${k.lodging ? ` · ที่พัก ${fmtNum(k.lodging)}` : ''}${k.other ? ` · อื่น ๆ ${fmtNum(k.other)}` : ''}`);
+    if (c.notesAuto) set(`notes:${i}`, claimNotes(d, c).map((x) => esc(x)).join('<br>'));
+  });
+}
+
+function setPath(doc, path, v, asLines) {
+  const k = path.split('.');
+  let o = doc;
+  for (let i = 0; i < k.length - 1; i++) {
+    const key = /^\d+$/.test(k[i]) ? +k[i] : k[i];
+    if (o[key] === undefined || o[key] === null) o[key] = /^\d+$/.test(k[i + 1]) ? [] : {};
+    o = o[key];
+  }
+  const last = /^\d+$/.test(k[k.length - 1]) ? +k[k.length - 1] : k[k.length - 1];
+  o[last] = asLines ? String(v ?? '').split('\n').map((x) => x.trim()).filter(Boolean) : v;
+}
+const getPath = (doc, path) => path.split('.').reduce((o, x) => (o == null ? o : o[/^\d+$/.test(x) ? +x : x]), doc);
+
+// ย่อภาพแผนที่ให้ด้านยาวไม่เกิน 1400 px (JPEG) เก็บในเอกสาร
+async function mapFromFile(file) {
+  if (!/^image\//.test(file.type) || !window.createImageBitmap) throw new Error('เลือกไฟล์รูปภาพ (ภาพหน้าจอแผนที่)');
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  return { src: c.toDataURL('image/jpeg', 0.8), w: c.width, h: c.height };
+}
+
+function bindClaimEditor(root, H) {
+  const d = () => H.doc();
+  const redraw = () => { H.changed(); drawClaimEditor(root, H); };
+  // ช่องที่เปลี่ยนแล้วต้องวาดตัวแก้ใหม่ (แสดง/ซ่อนส่วน)
+  const STRUCT = /^(parts|memoAuto|fund|claims\.\d+\.(notesAuto|bkNoteAuto))$/;
+  $$('[data-p]', root).forEach((el) => {
+    const ev = el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'date' ? 'change' : 'input';
+    el.addEventListener(ev, () => {
+      const p = el.dataset.p; const doc = d();
+      const v = el.type === 'checkbox' ? el.checked : el.value;
+      if (p === 'memoAuto' && !v) { const a = memoAuto(doc); doc.subject = a.subject; doc.paras = [...a.paras]; }
+      const nm = /^claims\.(\d+)\.notesAuto$/.exec(p);
+      if (nm && !v) { const c = doc.claims[+nm[1]]; c.notes = claimNotes(doc, { ...c, notesAuto: true }); }
+      const bm = /^claims\.(\d+)\.bkNoteAuto$/.exec(p);
+      if (bm && !v) { const c = doc.claims[+bm[1]]; c.bkNote = bkNote(doc, { ...c, bkNoteAuto: true }); }
+      setPath(doc, p, v, !!el.dataset.lines);
+      if (STRUCT.test(p)) { redraw(); return; }
+      H.changed(); updateInfo(root, doc);
+    });
+  });
+  // เลือกชื่อครูจากรายชื่อ → เติมตำแหน่งให้
+  $$('.p-name', root).forEach((el) => {
+    el.addEventListener('change', () => {
+      const p = H.findPerson(el.value); if (!p) return;
+      const pos = el.parentElement.querySelector('.p-pos');
+      if (pos && !pos.value.trim()) { pos.value = p.tablePosition || ''; setPath(d(), pos.dataset.p, pos.value); }
+      el.value = p.name; setPath(d(), el.dataset.p, p.name); H.changed(); updateInfo(root, d());
+    });
+  });
+  const cs = root.querySelector('#csigner');
+  if (cs) cs.onchange = () => {
+    const p = H.people[+cs.value]; if (cs.value === '' || !p) return;
+    d().signer = { name: p.name, position: [p.signPosition] }; redraw();
+  };
+  $$('[data-addp]', root).forEach((b) => { b.onclick = () => { const arr = getPath(d(), b.dataset.addp) || []; arr.push(/students$/.test(b.dataset.addp) ? { name: '' } : { name: '', position: '' }); setPath(d(), b.dataset.addp, arr); redraw(); }; });
+  $$('[data-addline]', root).forEach((b) => { b.onclick = () => { d()[b.dataset.addline].push(''); redraw(); }; });
+  $$('[data-addtrip]', root).forEach((b) => { b.onclick = () => { (d().trips ||= []).push(blankTrip(d())); redraw(); }; });
+  $$('[data-addextra]', root).forEach((b) => { b.onclick = () => { (d().extras ||= []).push({ name: '', qty: '', unit: '', price: '', kind: 'use' }); redraw(); }; });
+  $$('[data-addclaim]', root).forEach((b) => {
+    b.onclick = () => {
+      const id = root.querySelector('#newclaim')?.value; const tr = (d().trips || []).find((x) => x.id === id); if (!tr) return;
+      (d().claims ||= []).push(claimFromTrip(d(), tr)); redraw();
+    };
+  });
+  $$('[data-repull]', root).forEach((b) => {
+    b.onclick = () => {
+      const i = +b.dataset.repull; const c = d().claims[i]; const tr = (d().trips || []).find((x) => x.id === c.tripId); if (!tr) return;
+      if (!H.confirm('ดึงชื่อ สถานที่ ระยะทาง วันที่ และอัตรา จากการเดินทางมาแทนค่าในชุดเบิกนี้? (เวลา ค่าที่พัก สัญญายืมเงิน คงไว้)')) return;
+      H.pushUndo(); d().claims[i] = claimFromTrip(d(), tr, c); redraw();
+    };
+  });
+  $$('[data-mv]', root).forEach((b) => {
+    b.onclick = () => {
+      const [path, at, dir] = b.dataset.mv.split(':'); const arr = getPath(d(), path); const i = +at; const j = i + Number(dir);
+      if (!arr || j < 0 || j >= arr.length) return;
+      [arr[i], arr[j]] = [arr[j], arr[i]]; redraw();
+    };
+  });
+  $$('[data-rm]', root).forEach((b) => {
+    b.onclick = () => {
+      const [path, at] = b.dataset.rm.split(':'); const arr = getPath(d(), path); const i = +at; if (!arr) return;
+      const v = arr[i];
+      const empty = typeof v === 'string' ? !v.trim() : (v && 'name' in v && !('id' in v)) ? !cleanText(v.name) : false;
+      const msg = path === 'trips' ? 'ลบการเดินทางนี้? (ชุดเบิกที่สร้างจากการเดินทางนี้ยังอยู่ ลบเองได้)' : path === 'claims' ? 'ลบชุดเบิกนี้ทั้งชุด?' : 'ลบรายการนี้?';
+      if (!empty && !H.confirm(msg)) return;
+      H.pushUndo(); arr.splice(i, 1);
+      if (path === 'paras' && !arr.length) arr.push('');
+      redraw();
+    };
+  });
+  $$('[data-map]', root).forEach((el) => {
+    el.onchange = H.guard(async () => {
+      const f = el.files[0]; if (!f) return;
+      const tr = d().trips[+el.dataset.map];
+      try { tr.map = await mapFromFile(f); } finally { el.value = ''; }
+      redraw();
+    });
+  });
+  $$('[data-unmap]', root).forEach((b) => { b.onclick = () => { if (!H.confirm('เอาภาพแผนที่ออก?')) return; d().trips[+b.dataset.unmap].map = null; redraw(); }; });
+}
+
+// เรื่องของชุดเอกสาร (ใช้เป็นชื่อในประวัติและชื่อไฟล์)
+export const claimTitle = (d) => {
+  const s = d.memoAuto ? memoAuto(d).subject : cleanText(d.subject);
+  return s || 'ขออนุมัติใช้เงินและเบิกค่าเดินทาง';
+};

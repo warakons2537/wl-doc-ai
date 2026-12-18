@@ -148,3 +148,26 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--navy-2); ou
   .grid2 { grid-template-columns: 1fr; }
   .brand span { font-size: 21px; }
 }
+
+/* ชุดขออนุมัติใช้เงิน + เบิกค่าเดินทาง */
+.tag.claim { background: #e6f2ea; color: #1d5b33; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 10px; }
+.grid4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 0 10px; }
+.card h4 { margin: 14px 0 0; font-size: 18px; color: var(--navy); }
+.plist { margin-top: 4px; }
+.prow { display: grid; grid-template-columns: 30px 1.3fr 1fr auto; gap: 6px; align-items: center; margin-top: 6px; }
+.prow.one { grid-template-columns: 30px 1fr auto; }
+.prow .num-i { color: var(--muted); font-size: 18px; }
+.row-tools { flex-direction: row; }
+.auto-box { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; background: #fbfcfd; font-size: 18px; line-height: 1.5; }
+.sum-line { margin-top: 8px; font-size: 18px; }
+.sum-line .bad { color: #b3261e; }
+.map-thumb { display: block; max-width: 100%; max-height: 220px; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; }
+details.order { margin-top: 10px; font-size: 18px; }
+details.order summary { cursor: pointer; color: var(--navy); }
+ol.pages { margin: 4px 0 0; padding-left: 26px; font-size: 18px; }
+@media (max-width: 640px) {
+  .grid3, .grid4 { grid-template-columns: 1fr 1fr; }
+  .prow { grid-template-columns: 26px 1fr auto; }
+  .prow .p-pos { grid-column: 2; }
+}
