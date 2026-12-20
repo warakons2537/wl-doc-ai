@@ -4,6 +4,7 @@ import { buildDocx } from './docx.js?v=2';
 import { cleanText } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
+import { findHoles, fillHoles } from './holes.js';
 import { blankClaim, buildClaimDocx, checkClaim, pageOrder } from './claim.js?v=2';
 import { drawClaimEditor, claimTitle } from './claim-ui.js?v=2';
 
@@ -139,11 +140,12 @@ function showLogin() {
 }
 async function logout() { await db.signOut(); location.reload(); }
 
+// แถบบนของหน้าแก้เอกสาร
 function topbar(inner = '') {
   return `<header class="top">
     <button class="brand" data-go="home"><img src="img/logo-32.png" alt=""><span>WL เอกสาร AI</span></button>
     <div class="top-right">${inner}
-      <button class="btn ghost small" data-go="history">ประวัติ</button>
+      <button class="btn ghost small" data-go="history">เอกสารของฉัน</button>
       <button class="btn ghost small" id="logout" title="ออกจากระบบ">ออก</button>
     </div>
   </header>`;
@@ -151,91 +153,116 @@ function topbar(inner = '') {
 function bindTop() {
   $$('[data-go="home"]').forEach((b) => { b.onclick = () => leaveEditor(goHome); });
   $$('[data-go="history"]').forEach((b) => { b.onclick = () => leaveEditor(goHistory); });
+  $$('[data-go="forms"]').forEach((b) => { b.onclick = () => leaveEditor(goForms); });
+  $$('[data-go="summary"]').forEach((b) => { b.onclick = () => leaveEditor(goSumInput); });
   const lo = $('#logout'); if (lo) lo.onclick = () => leaveEditor(logout);
 }
 
+// ------------------------------------------------------------------ โครงหน้า: แถบซ้าย | เนื้อหา | ผู้ช่วย AI
+const NAV = [['home', 'หน้าแรก', '⌂'], ['history', 'เอกสารของฉัน', '☰'], ['forms', 'แม่แบบ', '▦'], ['summary', 'สรุปหนังสือรับ', '✉']];
+function shell(view, main, assist = '') {
+  return `<div class="shell${assist ? ' has-assist' : ''}">
+    <aside class="side">
+      <button class="brand" data-go="home"><img src="img/logo-32.png" alt=""><span>WL เอกสาร AI</span></button>
+      <nav class="nav">${NAV.map(([k, t, ic]) => `<button data-go="${k}" class="${view === k ? 'on' : ''}" ${view === k ? 'aria-current="page"' : ''}><i aria-hidden="true">${ic}</i>${t}</button>`).join('')}</nav>
+      <div class="me"><span class="avatar" aria-hidden="true">${esc((S.ctx?.me?.name || S.me?.full_name || '?').replace(PREFIX, '').slice(0, 1))}</span>
+        <span class="me-name">${esc(S.ctx?.me?.name || S.me?.full_name || '')}</span>
+        <button class="btn ghost small" id="logout" title="ออกจากระบบ">ออก</button></div>
+    </aside>
+    <main class="main">${main}</main>
+    ${assist ? `<aside class="assist" aria-label="ผู้ช่วย AI">${assist}</aside>` : ''}
+  </div>`;
+}
+
 // ------------------------------------------------------------------ หน้าแรก
+const CREATE = [
+  { k: 'memo', name: 'บันทึกข้อความ', sub: 'แบบเปล่า ตามระเบียบ' },
+  { k: 'order', name: 'คำสั่ง', sub: 'แบบเปล่า พร้อมข้อความอำนาจ' },
+  { k: 'claim', name: 'ขออนุมัติใช้เงิน+เบิก', sub: 'ชุดเอกสารครบในไฟล์เดียว' },
+  { k: 'forms', name: 'แม่แบบอื่น', sub: 'เลือกจากคลังแบบฟอร์ม' },
+];
+const QUICK = [
+  { t: 'memo', label: 'ขออนุญาตไปราชการ', text: 'ร่างบันทึกขออนุญาตไปราชการ เพื่อ... ที่... วันที่...' },
+  { t: 'memo', label: 'ขออนุมัติโครงการ', text: 'ร่างบันทึกขออนุมัติดำเนินโครงการ... วันที่... งบประมาณ... บาท' },
+  { t: 'order', label: 'แต่งตั้งคณะกรรมการ', text: 'ร่างคำสั่งแต่งตั้งคณะกรรมการจัดงาน... วันที่... มีฝ่าย...' },
+];
+
+function assistPanel() {
+  if (S.type !== 'memo' && S.type !== 'order') S.type = 'memo';
+  const ph = S.selForm?.hint || (S.type === 'order'
+    ? 'เช่น แต่งตั้งคณะกรรมการจัดงานวันเด็ก วันที่ 9 มกราคม 2570 มีฝ่ายสถานที่ ฝ่ายรางวัล ฝ่ายประเมินผล'
+    : 'เช่น ขออนุญาตไปอบรมการจัดการเรียนรู้เชิงรุก ที่ สพป.สุโขทัย เขต 2 วันที่ 20 ธันวาคม 2569');
+  return `<div class="as-head"><b>ผู้ช่วย AI</b></div>
+    <div class="as-body">
+      <div class="as-hello"><span class="as-ic" aria-hidden="true">✦</span><p>บอกสิ่งที่ต้องการ แล้วให้ AI ร่างเอกสารให้</p></div>
+      <div class="chips">${QUICK.map((q, i) => `<button class="chip-btn" data-quick="${i}">${esc(q.label)}</button>`).join('')}
+        <button class="chip-btn" data-go="summary">สรุปหนังสือที่ได้รับ</button></div>
+    </div>
+    <div class="as-input">
+      <div class="seg small" role="tablist" aria-label="ประเภทเอกสาร">
+        ${['memo', 'order'].map((t) => `<button role="tab" aria-selected="${S.type === t}" class="${S.type === t ? 'on' : ''}" data-type="${t}">${TYPE_NAME[t]}</button>`).join('')}
+      </div>
+      <div class="chips">
+        ${S.selForm ? `<span class="chip">แบบฟอร์ม: ${esc(S.selForm.name)} <button data-x="form" aria-label="เอาแบบฟอร์มออก">×</button></span>` : ''}
+        ${S.attach ? `<span class="chip">ต้นฉบับ: ${esc(S.attach.name)} <button data-x="attach" aria-label="เอาไฟล์ออก">×</button></span>` : ''}
+      </div>
+      <textarea id="brief" rows="4" aria-label="สิ่งที่ต้องการให้ AI ร่าง" placeholder="${esc(ph)}">${esc(S.brief)}</textarea>
+      <div class="as-tools">
+        <label class="icon-btn" title="แนบแบบฟอร์มต้นฉบับ (Word, PDF, รูป)"><input type="file" id="attach" accept=".docx,.pdf,image/*" hidden><span aria-hidden="true">📎</span><span class="sr">แนบแบบฟอร์มต้นฉบับ</span></label>
+        <label class="check small"><input type="checkbox" id="web" ${S.web ? 'checked' : ''}> ค้นตัวอย่างจากเว็บ</label>
+        <button class="btn primary" id="draft">ให้ AI ร่าง</button>
+      </div>
+      <p class="as-note">ร่างจาก AI · ตรวจก่อนใช้งานจริงเสมอ · ไม่ควรใส่ข้อมูลส่วนตัวของนักเรียน</p>
+    </div>`;
+}
+
 function goHome() {
   S.view = 'home';
-  const list = forms(S.ctx);
-  const ph = S.type === 'order'
-    ? 'เช่น แต่งตั้งคณะกรรมการจัดงานวันเด็ก วันที่ 9 มกราคม 2570 มีฝ่ายสถานที่ ฝ่ายรางวัล ฝ่ายประเมินผล'
-    : 'เช่น ขออนุญาตไปอบรมการจัดการเรียนรู้เชิงรุก ที่ สพป.สุโขทัย เขต 2 วันที่ 20 ธันวาคม 2569';
-  app.innerHTML = `${topbar()}
-  <main class="home">
-    <section class="card">
-      <h2>ร่างเอกสารใหม่</h2>
-      <div class="seg" role="tablist">
-        ${['memo', 'order', 'claim'].map((t) => `<button role="tab" aria-selected="${S.type === t}" class="${S.type === t ? 'on' : ''}" data-type="${t}">${TYPE_NAME[t]}</button>`).join('')}
-      </div>
-      ${S.type === 'claim' ? `<p class="muted small">ชุดเอกสารพานักเรียนไปแข่งขันหรือไปราชการ: บันทึกขออนุมัติใช้เงิน หน้าความเห็น/อนุมัติ ประมาณการ แผนที่ระยะทาง และชุดเบิกค่าเดินทาง (แบบ ๘๗๐๘ บก ๑๑๑ หลักฐานการจ่ายเงิน) กรอกข้อมูลครั้งเดียว ระบบเรียงหน้าและคำนวณยอดให้</p>
-      <button class="btn primary" id="newclaim">เริ่มกรอกชุดเอกสาร</button>
-    </section>` : `
-      <textarea id="brief" rows="4" placeholder="${esc(ph)}">${esc(S.brief)}</textarea>
-      <div class="chips">
-        ${S.selForm ? `<span class="chip">แบบฟอร์ม: ${esc(S.selForm.name)} <button data-x="form" aria-label="เอาออก">×</button></span>` : ''}
-        ${S.attach ? `<span class="chip">แบบฟอร์มต้นฉบับ: ${esc(S.attach.name)} <button data-x="attach" aria-label="เอาออก">×</button></span>` : ''}
-      </div>
-      <div class="row wrap">
-        <label class="btn small"><input type="file" id="attach" accept=".docx,.pdf,image/*" hidden>แนบแบบฟอร์มต้นฉบับ</label>
-        <label class="check"><input type="checkbox" id="web" ${S.web ? 'checked' : ''}> ค้นตัวอย่างจากเว็บประกอบ</label>
-      </div>
-      <div class="row">
-        <button class="btn primary grow" id="draft">ให้ AI ร่าง${TYPE_NAME[S.type]}</button>
-        <button class="btn" id="blank">เริ่มจากแบบเปล่า</button>
-      </div>
-      <p class="note">AI รุ่นฟรีอาจนำข้อความไปพัฒนาระบบ ไม่ควรใส่ชื่อหรือข้อมูลส่วนตัวของนักเรียน</p>
-    </section>
-
-    <section class="card">
-      <div class="row between"><h2>คลังแบบฟอร์ม${TYPE_NAME[S.type]}</h2></div>
-      <input id="fq" type="search" placeholder="ค้นหาแบบฟอร์ม">
-      <ul class="forms" id="forms">
-        ${list.filter((f) => f.type === S.type).map((f) => `
-          <li data-name="${esc(f.name)}">
-            <button class="form-open" data-open="${f.id}"><b>${esc(f.name)}</b><small>${esc(f.subject)}</small></button>
-            <button class="btn small" data-ai="${f.id}">ให้ AI กรอก</button>
-          </li>`).join('')}
-      </ul>
-    </section>`}
-
-    <section class="card">
-      <h2>สรุปหนังสือที่ได้รับ</h2>
-      <p class="muted small">แนบหนังสือ (PDF รูปถ่าย หรือไฟล์ Word) หรือวางข้อความ ระบบสรุปใจความ สิ่งที่ต้องทำ กำหนดส่ง และร่างบันทึกเสนอผู้อำนวยการให้</p>
-      <div class="row wrap">
-        <label class="btn small"><input type="file" id="sumfile" accept=".pdf,.docx,image/*" hidden>เลือกไฟล์หนังสือ</label>
-        <span class="muted small" id="sumname">${esc(S.sumFile?.name || '')}</span>
-      </div>
-      <textarea id="sumtext" rows="3" placeholder="หรือวางข้อความหนังสือที่นี่">${esc(S.sumText || '')}</textarea>
-      <button class="btn primary" id="sum">สรุปหนังสือ</button>
-    </section>
-
-    <section class="card" id="recent"><h2>เอกสารล่าสุด</h2><p class="muted small">กำลังโหลด…</p></section>
-  </main>`;
+  const main = `<div class="page">
+    <h1 class="hello">วันนี้จะทำงานอะไร</h1>
+    <p class="muted">สร้างเอกสารใหม่ หรือเปิดเอกสารเดิม</p>
+    <h2 class="sec">สร้างใหม่</h2>
+    <div class="create">${CREATE.map((c) => `<button class="create-card" data-new="${c.k}">
+      <span class="paper ${c.k}" aria-hidden="true">${c.k === 'forms' ? '<b>+</b>' : '<i></i><i></i><i></i><i></i>'}</span>
+      <b>${esc(c.name)}</b><small>${esc(c.sub)}</small></button>`).join('')}</div>
+    <h2 class="sec">ล่าสุด</h2>
+    <div class="row wrap recent-bar">
+      <div class="seg small" role="tablist" aria-label="กรองชนิด">${[['all', 'ทั้งหมด'], ['memo', 'บันทึก'], ['order', 'คำสั่ง'], ['claim', 'ชุดเบิก']].map(([k, t]) => `<button role="tab" data-rf="${k}" class="${(S.rf || 'all') === k ? 'on' : ''}" aria-selected="${(S.rf || 'all') === k}">${t}</button>`).join('')}</div>
+      <input id="rq" type="search" class="grow" placeholder="ค้นจากชื่อเรื่อง" aria-label="ค้นเอกสาร" value="${esc(S.rq || '')}">
+    </div>
+    <div id="recent"><p class="muted small">กำลังโหลด…</p></div>
+  </div>`;
+  app.innerHTML = shell('home', main, assistPanel());
   bindTop();
-  $$('[data-type]').forEach((b) => { b.onclick = () => { if ($('#brief')) S.brief = $('#brief').value; S.type = b.dataset.type; S.selForm = null; goHome(); }; });
-  if (S.type === 'claim') {
-    $('#newclaim').onclick = () => openDoc(blankClaim(S.ctx, S.people), null);
-    bindSummary(); loadRecent(); return;
-  }
+  $$('[data-new]').forEach((b) => {
+    b.onclick = () => {
+      const k = b.dataset.new;
+      if (k === 'forms') return goForms();
+      if (k === 'claim') return openDoc(blankClaim(S.ctx, S.people), null);
+      openDoc(blankDoc(k, S.ctx), null);
+    };
+  });
+  bindAssist();
+  $$('[data-rf]').forEach((b) => { b.onclick = () => { S.rf = b.dataset.rf; $$('[data-rf]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); }); drawRecent(); }; });
+  $('#rq').oninput = (e) => { S.rq = e.target.value; drawRecent(); };
+  loadRecent();
+}
+
+function bindAssist() {
+  $$('[data-type]').forEach((b) => { b.onclick = () => { S.brief = $('#brief').value; S.type = b.dataset.type; if (S.selForm && S.selForm.type !== S.type) S.selForm = null; redrawAssist(); }; });
+  $$('[data-quick]').forEach((b) => {
+    b.onclick = () => { const q = QUICK[+b.dataset.quick]; S.type = q.t; S.selForm = null; S.brief = q.text; redrawAssist(); const t = $('#brief'); t.focus(); t.setSelectionRange(t.value.indexOf('...'), t.value.indexOf('...') + 3); };
+  });
   $('#brief').oninput = (e) => { S.brief = e.target.value; };
+  $('#brief').onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#draft').click(); } };
   $('#web').onchange = (e) => { S.web = e.target.checked; };
-  $$('[data-x]').forEach((b) => { b.onclick = () => { S[b.dataset.x === 'form' ? 'selForm' : 'attach'] = null; goHome(); }; });
+  $$('[data-x]').forEach((b) => { b.onclick = () => { S.brief = $('#brief').value; S[b.dataset.x === 'form' ? 'selForm' : 'attach'] = null; redrawAssist(); }; });
   $('#attach').onchange = guard(async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try { S.attach = await prepareFile(f); } finally { e.target.value = ''; }
     if (S.view !== 'home' || !$('#brief')) return;
-    S.brief = $('#brief').value; goHome();
+    S.brief = $('#brief').value; redrawAssist();
   });
-  $('#fq').oninput = (e) => {
-    const q = e.target.value.trim();
-    $$('#forms li').forEach((li) => { li.hidden = q && !li.dataset.name.includes(q); });
-  };
-  $$('[data-open]').forEach((b) => { b.onclick = () => openDoc(docFromForm(list.find((f) => f.id === b.dataset.open), S.ctx), null); });
-  $$('[data-ai]').forEach((b) => {
-    b.onclick = () => { S.selForm = list.find((f) => f.id === b.dataset.ai); S.brief = $('#brief').value; goHome(); $('#brief').focus(); $('#brief').placeholder = S.selForm.hint; };
-  });
-  $('#blank').onclick = () => openDoc(blankDoc(S.type, S.ctx), null);
   $('#draft').onclick = guard(async (e) => {
     const brief = $('#brief').value.trim();
     if (brief.length < 5 && !S.selForm && !S.attach) throw new Error('พิมพ์สิ่งที่ต้องการก่อน เช่น ขออนุญาตไปอบรม... วันที่...');
@@ -247,18 +274,93 @@ function goHome() {
       file: S.attach?.file || null,
     };
     const form = S.selForm; const type = S.type;
-    const r = await aiOnce(() => busy(e.currentTarget, S.web ? 'กำลังค้นตัวอย่างและร่าง' : 'AI กำลังร่าง', () => db.ai('draft', payload)));
+    const r = await aiOnce(() => busy(e.currentTarget, S.web ? 'กำลังค้นและร่าง' : 'AI กำลังร่าง', () => db.ai('draft', payload)));
     const doc = form ? docFromForm(form, S.ctx) : blankDoc(type, S.ctx);
     mergeAi(doc, r.doc);
     if (cleanText(S.brief) === cleanText(brief)) S.brief = '';
     if (S.selForm === form) S.selForm = null;
     S.attach = null;
-    if (S.view !== 'home') { await db.saveDoc(null, doc); toast('ร่างเสร็จแล้ว เปิดดูได้ในประวัติ'); return; }
+    if (S.view !== 'home') { await db.saveDoc(null, doc); toast('ร่างเสร็จแล้ว เปิดดูได้ในเอกสารของฉัน'); return; }
+    S.justDrafted = true;
     openDoc(doc, null);
-    toast('ร่างเสร็จแล้ว ตรวจและแก้ได้ทุกช่อง');
   });
+}
+function redrawAssist() {
+  const box = $('.assist'); if (!box) return;
+  box.innerHTML = assistPanel(); bindAssist(); bindTop();
+}
+
+async function loadRecent() {
+  try { S.history = await db.listDocs(S.me.id); } catch (e) { const b = $('#recent'); if (b) b.innerHTML = `<p class="muted small">${esc(e.message)}</p>`; return; }
+  drawRecent();
+}
+const kindOf = (r) => (r.kind === 'claim' ? 'claim' : r.doc_type === 'order' ? 'order' : 'memo');
+function drawRecent() {
+  const box = $('#recent'); if (!box || !S.history) return;
+  const q = (S.rq || '').trim(); const f = S.rf || 'all';
+  const rows = S.history.filter((r) => (f === 'all' || kindOf(r) === f) && (!q || (r.subject || '').includes(q)));
+  box.innerHTML = rows.length
+    ? `<ul class="docs">${rows.slice(0, 8).map(docRow).join('')}</ul>${rows.length > 8 ? '<button class="btn ghost small" data-go="history">ดูทั้งหมด</button>' : ''}`
+    : `<p class="muted small">${S.history.length ? 'ไม่พบเอกสารที่ค้น' : 'ยังไม่มีเอกสาร เริ่มจากการ์ดด้านบนหรือพิมพ์บอกผู้ช่วย AI'}</p>`;
+  bindDocRows(box); bindTop();
+}
+const fmtTime = (iso) => new Date(iso).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
+const docRow = (r) => `<li><button class="doc-open" data-id="${esc(r.id)}"><span class="tag ${kindOf(r)}">${TYPE_NAME[kindOf(r)] || ''}</span><b>${esc(r.subject || '(ยังไม่มีเรื่อง)')}</b><small>${fmtTime(r.updated_at)}</small></button></li>`;
+function bindDocRows(root) {
+  $$('[data-id]', root).forEach((b) => {
+    b.onclick = guard(async () => { const row = await db.getDoc(b.dataset.id); if (!row) throw new Error('ไม่พบเอกสารนี้'); openDoc(row.data, row.id); });
+  });
+}
+
+// ------------------------------------------------------------------ แม่แบบ (คลังแบบฟอร์ม)
+function goForms() {
+  S.view = 'forms';
+  if (S.type !== 'memo' && S.type !== 'order') S.type = 'memo';
+  const list = forms(S.ctx);
+  const main = `<div class="page">
+    <h1 class="hello">แม่แบบ</h1>
+    <p class="muted">เปิดแบบฟอร์มแล้วแก้เอง หรือให้ AI กรอกจากใจความที่พิมพ์</p>
+    <div class="row wrap">
+      <div class="seg small" role="tablist" aria-label="ประเภทเอกสาร">${['memo', 'order'].map((t) => `<button role="tab" data-ft="${t}" class="${S.type === t ? 'on' : ''}" aria-selected="${S.type === t}">${TYPE_NAME[t]}</button>`).join('')}</div>
+      <input id="fq" type="search" class="grow" placeholder="ค้นหาแบบฟอร์ม" aria-label="ค้นหาแบบฟอร์ม">
+    </div>
+    <ul class="forms" id="forms">
+      ${list.filter((f) => f.type === S.type).map((f) => `
+        <li data-name="${esc(f.name)}">
+          <button class="form-open" data-open="${f.id}"><b>${esc(f.name)}</b><small>${esc(f.subject)}</small></button>
+          <button class="btn small" data-ai="${f.id}">ให้ AI กรอก</button>
+        </li>`).join('')}
+    </ul>
+  </div>`;
+  app.innerHTML = shell('forms', main);
+  bindTop();
+  $$('[data-ft]').forEach((b) => { b.onclick = () => { S.type = b.dataset.ft; goForms(); }; });
+  $('#fq').oninput = (e) => {
+    const q = e.target.value.trim();
+    $$('#forms li').forEach((li) => { li.hidden = q && !li.dataset.name.includes(q); });
+  };
+  $$('[data-open]').forEach((b) => { b.onclick = () => openDoc(docFromForm(list.find((f) => f.id === b.dataset.open), S.ctx), null); });
+  $$('[data-ai]').forEach((b) => {
+    b.onclick = () => { S.selForm = list.find((f) => f.id === b.dataset.ai); S.type = S.selForm.type; goHome(); $('#brief').focus(); };
+  });
+}
+
+// ------------------------------------------------------------------ สรุปหนังสือรับ (หน้ากรอก)
+function goSumInput() {
+  S.view = 'suminput';
+  const main = `<div class="page"><section class="card">
+    <h1 class="hello">สรุปหนังสือที่ได้รับ</h1>
+    <p class="muted small">แนบหนังสือ (PDF รูปถ่าย หรือไฟล์ Word) หรือวางข้อความ ระบบสรุปใจความ สิ่งที่ต้องทำ กำหนดส่ง และร่างบันทึกเสนอผู้อำนวยการให้</p>
+    <div class="row wrap">
+      <label class="btn small"><input type="file" id="sumfile" accept=".pdf,.docx,image/*" hidden>เลือกไฟล์หนังสือ</label>
+      <span class="muted small" id="sumname">${esc(S.sumFile?.name || '')}</span>
+    </div>
+    <textarea id="sumtext" rows="5" placeholder="หรือวางข้อความหนังสือที่นี่" aria-label="ข้อความหนังสือ">${esc(S.sumText || '')}</textarea>
+    <button class="btn primary" id="sum">สรุปหนังสือ</button>
+  </section></div>`;
+  app.innerHTML = shell('summary', main);
+  bindTop();
   bindSummary();
-  loadRecent();
 }
 
 function bindSummary() {
@@ -275,25 +377,7 @@ function bindSummary() {
     const r = await aiOnce(() => busy(e.currentTarget, 'กำลังอ่านและสรุป', () => db.ai('summarize', { text, file: S.sumFile?.file || null, school: S.ctx.school })));
     S.summary = r; S.sumFile = null;
     if ((S.sumText || '').trim() === pasted) S.sumText = '';
-    if (S.view === 'home') goSummary();
-  });
-}
-
-async function loadRecent() {
-  const box = $('#recent'); if (!box) return;
-  try {
-    const rows = await db.listDocs(S.me.id); S.history = rows;
-    if (!$('#recent')) return;
-    box.innerHTML = `<div class="row between"><h2>เอกสารล่าสุด</h2>${rows.length > 5 ? '<button class="btn ghost small" data-go="history">ดูทั้งหมด</button>' : ''}</div>`
-      + (rows.length ? `<ul class="docs">${rows.slice(0, 5).map(docRow).join('')}</ul>` : '<p class="muted small">ยังไม่มีเอกสาร</p>');
-    bindDocRows(box); bindTop();
-  } catch (e) { box.innerHTML = `<h2>เอกสารล่าสุด</h2><p class="muted small">${esc(e.message)}</p>`; }
-}
-const fmtTime = (iso) => new Date(iso).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
-const docRow = (r) => `<li><button class="doc-open" data-id="${esc(r.id)}"><span class="tag ${r.doc_type === 'order' ? 'order' : r.kind === 'claim' ? 'claim' : 'memo'}">${TYPE_NAME[r.kind === 'claim' ? 'claim' : r.doc_type] || ''}</span><b>${esc(r.subject || '(ยังไม่มีเรื่อง)')}</b><small>${fmtTime(r.updated_at)}</small></button></li>`;
-function bindDocRows(root) {
-  $$('[data-id]', root).forEach((b) => {
-    b.onclick = guard(async () => { const row = await db.getDoc(b.dataset.id); if (!row) throw new Error('ไม่พบเอกสารนี้'); openDoc(row.data, row.id); });
+    if (S.view === 'suminput') goSummary();
   });
 }
 
@@ -321,7 +405,7 @@ function mergeAi(doc, a) {
 // ------------------------------------------------------------------ ประวัติ
 async function goHistory() {
   S.view = 'history';
-  app.innerHTML = `${topbar()}<main class="home"><section class="card"><h2>ประวัติเอกสาร</h2><input id="hq" type="search" placeholder="ค้นหาจากเรื่อง"><div id="hl"><p class="muted small">กำลังโหลด…</p></div></section></main>`;
+  app.innerHTML = shell('history', `<div class="page"><h1 class="hello">เอกสารของฉัน</h1><input id="hq" type="search" placeholder="ค้นหาจากเรื่อง" aria-label="ค้นหาจากเรื่อง"><div id="hl"><p class="muted small">กำลังโหลด…</p></div></div>`);
   bindTop();
   const rows = await db.listDocs(S.me.id).catch((e) => { toast(e.message); return []; });
   if (S.view !== 'history' || !$('#hl')) return;
@@ -345,8 +429,8 @@ function goSummary() {
   S.view = 'summary';
   const r = S.summary || {};
   const li = (a) => (a?.length ? `<ul>${a.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="muted small">-</p>');
-  app.innerHTML = `${topbar()}<main class="home"><section class="card">
-    <h2>สรุปหนังสือที่ได้รับ</h2>
+  app.innerHTML = shell('summary', `<div class="page"><section class="card">
+    <h1 class="hello">สรุปหนังสือที่ได้รับ</h1>
     <dl class="kv">
       <dt>จาก</dt><dd>${esc(r.from || '-')}</dd>
       <dt>ที่</dt><dd>${esc(r.doc_no || '-')}</dd>
@@ -357,8 +441,8 @@ function goSummary() {
     <h3>ใจความสำคัญ</h3>${li(r.summary)}
     <h3>สิ่งที่โรงเรียนต้องทำ</h3>${r.actions?.length ? li(r.actions) : '<p class="muted small">แจ้งเพื่อทราบ</p>'}
     <p class="note">ตรวจเลขที่ วันที่ และกำหนดส่งกับหนังสือจริงอีกครั้ง</p>
-    <div class="row"><button class="btn primary grow" id="tomemo">ร่างบันทึกเสนอผู้อำนวยการ</button><button class="btn" data-go="home">กลับ</button></div>
-  </section></main>`;
+    <div class="row"><button class="btn primary grow" id="tomemo">ร่างบันทึกเสนอผู้อำนวยการ</button><button class="btn" data-go="summary">สรุปฉบับอื่น</button></div>
+  </section></div>`);
   bindTop();
   $('#tomemo').onclick = () => {
     const d = blankDoc('memo', S.ctx);
@@ -372,6 +456,7 @@ function goSummary() {
 // ------------------------------------------------------------------ ตัวแก้เอกสาร
 function openDoc(doc, id) {
   S.doc = doc; S.docId = id; S.undo = []; S.saveState = id ? 'saved' : ''; S.tab = 'edit'; S.view = 'editor';
+  S.drafted = !!S.justDrafted; S.justDrafted = false;
   if (!S.doc.signer) S.doc.signer = { name: '', position: [] };
   app.innerHTML = `${topbar(`<span class="save" id="save"></span>`)}
   <div class="tabs"><button data-tab="edit" class="on">แก้ไข</button><button data-tab="preview">ดูตัวอย่าง</button></div>
@@ -383,6 +468,7 @@ function openDoc(doc, id) {
     </section>
   </main>
   <footer class="actions-bar">
+    <button class="status" id="status" type="button" hidden></button>
     <button class="btn" id="check">ตรวจเอกสาร</button>
     <button class="btn primary grow" id="dl">ดาวน์โหลด Word</button>
   </footer>
@@ -399,8 +485,11 @@ function openDoc(doc, id) {
   });
   $('#dl').onclick = guard(async (e) => busy(e.currentTarget, 'กำลังสร้างไฟล์', download));
   $('#check').onclick = () => openCheck();
+  $('#status').onclick = () => jumpHole(1);
   window.onresize = () => { setTopH(); fitPreview(); };
   drawEditor(); showSave(); preview(true);
+  // ร่างจาก AI/แบบฟอร์ม/สรุปหนังสือ ที่ยังไม่เคยบันทึก: บันทึกทันที ไม่ต้องรอให้แก้ก่อน (กันงานหายเมื่อออกจากหน้า)
+  if (!id && hasContent(doc)) { S.saveState = 'dirty'; showSave(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 800); }
 }
 
 const hasContent = (d) => !!d && (d.type === 'claim'
@@ -445,7 +534,15 @@ function drawEditor() {
         <option value="full" ${d.dateMode !== 'month' ? 'selected' : ''}>ระบุวันที่เต็ม</option>
         <option value="month" ${d.dateMode === 'month' ? 'selected' : ''}>เว้นช่องวันที่ไว้เขียนเอง</option></select></label></div>`;
   $('#edit').innerHTML = `
+    <div class="ribbon" role="toolbar" aria-label="เครื่องมือหนังสือราชการ">
+      <span class="rb-group"><button class="rb" data-hole="-1" title="ไปช่องรอกรอกก่อนหน้า">‹ ก่อนหน้า</button><button class="rb" data-hole="1" title="ไปช่องรอกรอกถัดไป">ถัดไป ›</button><small>ช่องรอกรอก</small></span>
+      <span class="rb-group"><button class="rb" id="thdig" aria-pressed="${d.thaiDigits !== false}" title="ใช้เลขไทยทั้งฉบับ">๑๒๓ เลขไทย</button><small>ตัวเลข</small></span>
+      <span class="rb-group"><button class="rb" id="rbcheck" title="ตรวจรูปแบบตามระเบียบ">ตรวจ</button><button class="rb" id="fixall" title="แก้จุดที่ระบบแก้ให้ได้ทั้งหมด">แก้ทั้งหมด</button><small>ตรวจ</small></span>
+    </div>
     <div class="card ai-box">
+      <div class="doc-card"><span class="dc-ic" aria-hidden="true">▤</span><span><small>กำลังเปิดอยู่ · ${esc(TYPE_NAME[d.type])}</small><b id="dctitle">${esc(cleanText(d.subject) || '(ยังไม่มีเรื่อง)')}</b></span></div>
+      <p class="hole-line" id="holeline"></p>
+      <div class="row wrap hole-acts"><button class="btn primary" id="fill">เติมช่องที่ขาด</button><button class="btn" data-hole="1">ไปช่องถัดไป</button></div>
       <label class="field"><span>บอก AI ให้แก้</span>
         <div class="row"><input id="rev" placeholder="เช่น เปลี่ยนเป็นวันที่ 25 ธันวาคม เพิ่มเหตุผลเรื่องงบประมาณ"><button class="btn primary" id="revgo">แก้</button></div></label>
       <div class="chips">
@@ -499,6 +596,7 @@ function drawEditor() {
       <label class="field"><span>ตำแหน่ง (พิมพ์ได้หลายบรรทัด)</span>${ta('signer.position', (d.signer?.position || []).join('\n'), 2)}</label>
     </div>`;
   bindEditor();
+  updateHoles();
 }
 
 function setPath(doc, path, v) {
@@ -559,6 +657,11 @@ function bindEditor() {
       drawEditor(); changed();
     };
   });
+  $$('[data-hole]', root).forEach((b) => { b.onclick = () => jumpHole(+b.dataset.hole); });
+  $('#fill').onclick = () => openFill();
+  $('#thdig').onclick = (e) => { S.doc.thaiDigits = S.doc.thaiDigits === false; e.currentTarget.setAttribute('aria-pressed', S.doc.thaiDigits); changed(); toast(S.doc.thaiDigits ? 'ใช้เลขไทยทั้งฉบับ' : 'ใช้เลขอารบิก'); };
+  $('#rbcheck').onclick = () => openCheck();
+  $('#fixall').onclick = () => fixAll();
   $('#revgo').onclick = guard(async (e) => revise($('#rev').value.trim(), e.currentTarget));
   $('#rev').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#revgo').click(); } };
   $$('[data-q]', root).forEach((b) => { b.onclick = guard(async () => revise(b.dataset.q, b)); });
@@ -575,6 +678,110 @@ function target(kind, at) {
 }
 function focusLast(sel) { const els = $$(sel, $('#edit')); els[els.length - 1]?.focus(); }
 function pushUndo() { S.undo.push(JSON.parse(JSON.stringify(S.doc))); if (S.undo.length > 20) S.undo.shift(); }
+
+// ------------------------------------------------------------------ ช่องรอกรอก
+function updateHoles() {
+  const d = S.doc; if (!d || S.view !== 'editor') return;
+  const st = $('#status');
+  if (d.type === 'claim') { if (st) st.hidden = true; return; }
+  const n = findHoles(d).length;
+  if (st) { st.hidden = false; st.textContent = n ? `ตัวตรวจสารบรรณ · ${n} ช่องรอกรอก` : 'ตัวตรวจสารบรรณ · ครบทุกช่อง'; st.classList.toggle('done', !n); st.title = n ? 'แตะเพื่อไปช่องถัดไป' : ''; }
+  const hl = $('#holeline');
+  if (hl) { hl.textContent = n ? `${S.drafted ? 'ร่างเสร็จ · ' : ''}ยังขาด ${n} ช่อง` : `${S.drafted ? 'ร่างเสร็จ · ' : ''}กรอกครบทุกช่องแล้ว`; hl.classList.toggle('done', !n); }
+  const fb = $('#fill'); if (fb) fb.disabled = !n;
+  const t = $('#dctitle'); if (t) t.textContent = cleanText(d.subject) || '(ยังไม่มีเรื่อง)';
+}
+
+// ช่องในหน้าจอที่ต้องเติม: มี "..." หรือเป็นช่องจำเป็นที่ยังว่าง
+const HOLE1 = /\.{3,}|…+/g;
+const REQ_PATHS = new Set(['subject', 'dept', 'to', 'org', 'signer.name', 'signer.position']);
+function jumpHole(dir = 1) {
+  if (S.tab !== 'edit') $('[data-tab="edit"]')?.click();
+  const els = $$('#edit [data-p]').filter((e) => e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && e.type !== 'date' && e.type !== 'checkbox'));
+  const noBody = !(S.doc.paras || []).some((p) => cleanText(p));
+  const spots = [];
+  for (const el of els) {
+    const ms = [...el.value.matchAll(HOLE1)];
+    ms.forEach((m) => spots.push({ el, a: m.index, b: m.index + m[0].length }));
+    if (!ms.length && !el.value.trim() && (REQ_PATHS.has(el.dataset.p) || (noBody && el.dataset.p === 'paras.0'))) spots.push({ el, a: 0, b: 0 });
+  }
+  if (!spots.length) { toast('ไม่มีช่องรอกรอกแล้ว'); return; }
+  // ปุ่มกดแล้วโฟกัสย้ายไปที่ปุ่ม จึงจำจุดล่าสุดที่กระโดดไปไว้
+  let cur = document.activeElement; let caret = -1;
+  if (els.includes(cur)) caret = cur.selectionStart ?? 0;
+  else if (S.lastHole && els.includes(S.lastHole.el)) { cur = S.lastHole.el; caret = S.lastHole.a; }
+  const ci = els.indexOf(cur);
+  const idx = (x) => els.indexOf(x.el);
+  let pick;
+  if (dir > 0) pick = spots.find((x) => idx(x) > ci || (idx(x) === ci && x.a > caret)) || spots[0];
+  else pick = [...spots].reverse().find((x) => idx(x) < ci || (idx(x) === ci && x.a < caret)) || spots[spots.length - 1];
+  S.lastHole = { el: pick.el, a: pick.a };
+  pick.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  pick.el.focus({ preventScroll: true });
+  try { pick.el.setSelectionRange(pick.a, pick.b); } catch { /* บางช่องเลือกข้อความไม่ได้ */ }
+}
+
+// แผงเติมช่องที่ขาด: กรอกทีละช่อง หรือเล่าให้ AI เติม
+function openFill() {
+  const holes = findHoles(S.doc);
+  if (!holes.length) { toast('กรอกครบทุกช่องแล้ว'); return; }
+  const doc = S.doc;
+  const ctxHtml = (h) => (h.kind === 'empty' ? '' : `<span class="ctx">${h.before ? '…' + esc(h.before) : ''}<mark>…</mark>${h.after ? esc(h.after) + '…' : ''}</span>`);
+  $('#sheet').innerHTML = `<div class="sheet-bg" id="sbg"></div><div class="sheet fill" role="dialog" aria-modal="true" aria-label="เติมช่องที่ขาด" tabindex="-1">
+    <div class="row between"><h3>เติมช่องที่ขาด (${holes.length} ช่อง)</h3><button class="btn ghost small" id="sclose">ปิด</button></div>
+    <p class="muted small">พิมพ์เฉพาะช่องที่รู้ ช่องที่เว้นไว้จะคงเป็น "..." ให้เติมภายหลัง</p>
+    <ol class="holes">${holes.map((h, i) => `<li><label><small>${esc(h.label)}${h.kind === 'empty' ? ' (ยังว่าง)' : ''}</small>${ctxHtml(h)}
+      ${h.label === 'ตำแหน่งผู้ลงนาม' || /^ย่อหน้า|เนื้อหา|หน้าที่/.test(h.label) && h.kind === 'empty'
+    ? `<textarea data-h="${i}" rows="2"></textarea>`
+    : `<input data-h="${i}" ${h.label === 'ชื่อผู้ลงนาม' ? 'list="fillpeople"' : ''} autocomplete="off">`}</label></li>`).join('')}</ol>
+    <datalist id="fillpeople">${S.people.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>
+    <div class="row"><button class="btn primary grow" id="fillgo">เติมลงเอกสาร</button></div>
+    <details class="fill-ai"><summary>หรือเล่าข้อมูลให้ AI เติมให้</summary>
+      <textarea id="fillai" rows="3" placeholder="เช่น ไปอบรมที่ สพป.สุโขทัย เขต 2 วันที่ 25 ธันวาคม 2569 ใช้เงิน 1,200 บาท จากงบโครงการพัฒนาครู"></textarea>
+      <button class="btn" id="fillaigo">ให้ AI เติม</button></details>
+  </div>`;
+  const close = () => { const sh = $('#sheet'); if (sh) sh.innerHTML = ''; document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.removeEventListener('keydown', S.sheetKey || (() => {}));
+  S.sheetKey = onKey; document.addEventListener('keydown', onKey);
+  $('#sclose').onclick = close; $('#sbg').onclick = close;
+  $('[data-h="0"]')?.focus();
+  $('#fillgo').onclick = () => {
+    if (S.doc !== doc) { close(); return; }
+    const answers = holes.map((_, i) => $(`[data-h="${i}"]`)?.value || '');
+    if (!answers.some((a) => cleanText(a))) { toast('ยังไม่ได้พิมพ์ช่องใด'); return; }
+    pushUndo();
+    const nameIdx = holes.findIndex((h) => h.label === 'ชื่อผู้ลงนาม');
+    const n = fillHoles(holes, answers);
+    const p = nameIdx >= 0 ? findPerson(answers[nameIdx]) : null;
+    if (p) { doc.signer.name = p.name; if (!(doc.signer.position || []).length) doc.signer.position = [p.signPosition]; }
+    close(); drawEditor(); changed();
+    const left = findHoles(doc).length;
+    toast(`เติมแล้ว ${n} ช่อง${left ? ` · เหลือ ${left} ช่อง` : ' · ครบทุกช่องแล้ว'}`);
+  };
+  $('#fillaigo').onclick = guard(async (e) => {
+    const info = $('#fillai').value.trim();
+    if (info.length < 5) throw new Error('เล่าข้อมูลที่ต้องการเติมก่อน');
+    await revise(`เติมจุด "..." และช่องที่ยังว่างในเอกสารด้วยข้อมูลต่อไปนี้เท่านั้น ห้ามแต่งข้อเท็จจริงเพิ่ม จุดใดข้อมูลไม่พอให้คงไว้เป็น "..." เหมือนเดิม: ${info}`, e.currentTarget);
+    if (S.doc === doc) close();
+  });
+}
+
+// แก้ทุกจุดที่ตัวตรวจแก้ให้ได้ (ย้อนกลับได้ในครั้งเดียว)
+function fixAll() {
+  const before = JSON.stringify(S.doc);
+  pushUndo();
+  let n = 0;
+  for (let k = 0; k < 30; k++) {
+    const r = checkDoc(S.doc).find((x) => x.fix);
+    if (!r) break;
+    const snap = JSON.stringify(S.doc); r.fix(S.doc);
+    if (JSON.stringify(S.doc) === snap) break;   // แก้แล้วไม่เปลี่ยน: หยุด กันวนไม่จบ
+    n++;
+  }
+  if (!n || JSON.stringify(S.doc) === before) { S.undo.pop(); toast('ไม่มีจุดที่ระบบแก้ให้ได้ ลองกด "ตรวจ" ดูรายละเอียด'); return; }
+  drawEditor(); changed(); toast(`แก้ให้แล้ว ${n} จุด · กด "ย้อนกลับ" ได้ถ้าไม่ต้องการ`);
+}
 
 async function revise(instruction, btn) {
   if (!instruction) throw new Error('พิมพ์สิ่งที่ต้องการให้แก้ก่อน');
@@ -596,7 +803,7 @@ async function revise(instruction, btn) {
 // ------------------------------------------------------------------ บันทึกอัตโนมัติ + ตัวอย่าง
 let saveTimer = null; let pvTimer = null; let pvSeq = 0;
 function changed() {
-  S.saveState = 'dirty'; showSave();
+  S.saveState = 'dirty'; showSave(); updateHoles();
   clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1500);
   clearTimeout(pvTimer); pvTimer = setTimeout(() => preview(false), 700);
 }
