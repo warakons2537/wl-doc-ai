@@ -98,7 +98,7 @@ function sign(d) {
 const garuda = (d) => d.garuda !== false;
 export const dateText = (d) => { const s = d.type === 'order' ? orderDate(d.date, d.dateMode) : memoDate(d.date, d.dateMode); return d.thaiDigits === false ? s : toThaiDigits(s); };
 
-function memoBody(d) {
+export function memoBody(d) {
   const noBody = !(d.paras || []).some((p) => cleanText(p) && p !== PAGE_BREAK);
   return `${garuda(d) ? '<img class="p-garuda memo" src="templates/garuda.png" alt="ตราครุฑ">' : ''}
     <div class="p-title">บันทึกข้อความ</div>

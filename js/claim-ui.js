@@ -3,7 +3,7 @@ import { cleanText } from './thai.js';
 import {
   FUNDS, KINDS, blankTrip, claimFromTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
   memoAuto, fmtNum, shortDate, pageOrder,
-} from './claim.js?v=2';
+} from './claim.js?v=3';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $$ = (s, r) => [...r.querySelectorAll(s)];
@@ -173,9 +173,17 @@ function claimCard(d) {
   </div>`;
 }
 
-export function drawClaimEditor(root, H) {
+// only: เลือกแสดงเฉพาะบางการ์ด (หน้าต่างย่อยของหน้าแก้แบบกระดาษ) เช่น ['trips']
+export function drawClaimEditor(root, H, only = root._only) {
+  root._only = only;
   const d = H.doc();
   const A = d.parts !== 'b'; const B = d.parts !== 'a';
+  if (only) {
+    const card = { project: projectCard, trips: tripCard, extras: extrasCard, signers: signersCard, claims: claimCard };
+    root.innerHTML = `${only.map((k) => card[k](d)).join('')}<datalist id="cpeople">${H.people.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
+    bindClaimEditor(root, H); updateInfo(root, d);
+    return;
+  }
   root.innerHTML = `
     <div class="card"><h3>ชุดเอกสารที่ต้องการ</h3>
       ${F('สร้างส่วนใด', SEL('parts', d.parts, [['all', 'ทั้งชุด (ขออนุมัติใช้เงิน + เบิกค่าเดินทาง)'], ['a', 'เฉพาะขออนุมัติใช้เงิน'], ['b', 'เฉพาะเบิกค่าเดินทาง']]))}
@@ -224,7 +232,7 @@ function setPath(doc, path, v, asLines) {
 const getPath = (doc, path) => path.split('.').reduce((o, x) => (o == null ? o : o[/^\d+$/.test(x) ? +x : x]), doc);
 
 // ย่อภาพแผนที่ให้ด้านยาวไม่เกิน 1400 px (JPEG) เก็บในเอกสาร
-async function mapFromFile(file) {
+export async function mapFromFile(file) {
   if (!/^image\//.test(file.type) || !window.createImageBitmap) throw new Error('เลือกไฟล์รูปภาพ (ภาพหน้าจอแผนที่)');
   const bmp = await createImageBitmap(file);
   const k = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));

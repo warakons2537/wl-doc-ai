@@ -5,9 +5,10 @@ import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder } from './claim.js?v=2';
-import { drawClaimEditor, claimTitle } from './claim-ui.js?v=2';
-import * as P from './paper.js?v=1';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate } from './claim.js?v=3';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=3';
+import * as P from './paper.js?v=2';
+import * as CP from './claim-paper.js?v=1';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -144,7 +145,8 @@ async function logout() { await db.signOut(); location.reload(); }
 // แถบบนของหน้าแก้เอกสาร
 function topbar(inner = '') {
   return `<header class="top">
-    <button class="brand" data-go="home"><img src="img/logo-32.png" alt=""><span>WL เอกสาร AI</span></button>
+    <span class="top-left"><button class="back-btn" type="button" data-back aria-label="ย้อนกลับ" title="ย้อนกลับไปหน้าที่แล้ว">‹</button>
+    <button class="brand" data-go="home"><img src="img/logo-32.png" alt=""><span>WL เอกสาร AI</span></button></span>
     <div class="top-right">${inner}
       <button class="btn ghost small" data-go="history">เอกสารของฉัน</button>
       <button class="btn ghost small" id="logout" title="ออกจากระบบ">ออก</button>
@@ -157,7 +159,52 @@ function bindTop() {
   $$('[data-go="forms"]').forEach((b) => { b.onclick = () => leaveEditor(goForms); });
   $$('[data-go="summary"]').forEach((b) => { b.onclick = () => leaveEditor(goSumInput); });
   const lo = $('#logout'); if (lo) lo.onclick = () => leaveEditor(logout);
+  $$('[data-back]').forEach((b) => { b.onclick = goBack; });
 }
+
+// ------------------------------------------------------------------ ย้อนกลับ (ปุ่ม ‹ ย้อนกลับ ปัดย้อนกลับบน iPhone ปุ่ม Back ของเบราว์เซอร์)
+// ทุกหน้าที่เปิดบันทึกลงประวัติของเบราว์เซอร์ { wl, v: ชื่อหน้า, id: เอกสาร, depth: ลำดับในเว็บนี้ }
+const navKey = (st) => `${st?.v}|${st?.id || ''}`;
+function pushNav(v, id = null) {
+  if (S.popping) return;
+  const cur = history.state;
+  const st = { wl: 1, v, id };
+  try {
+    if (!cur?.wl) history.replaceState({ ...st, depth: 0 }, '');
+    else if (navKey(cur) === navKey(st)) history.replaceState({ ...st, depth: cur.depth || 0 }, '');
+    else history.pushState({ ...st, depth: (cur.depth || 0) + 1 }, '');
+  } catch { /* เบราว์เซอร์ไม่ให้บันทึกประวัติ */ }
+  S.navHere = history.state;
+}
+function goBack() {
+  const st = history.state;
+  if (st?.wl && st.depth > 0) history.back();
+  else leaveEditor(goHome);
+}
+async function routeTo(st) {
+  if (st.v === 'history') return goHistory();
+  if (st.v === 'forms') return goForms();
+  if (st.v === 'suminput') return goSumInput();
+  if (st.v === 'summary') return S.summary ? goSummary() : goSumInput();
+  if (st.v === 'editor' && st.id) {
+    const row = await db.getDoc(st.id).catch(() => null);
+    if (row) return openDoc(row.data, row.id);
+    toast('เปิดเอกสารนี้ไม่สำเร็จ');
+  }
+  return goHome();
+}
+window.addEventListener('popstate', (e) => {
+  const st = e.state; if (!st?.wl || !S.me) return;
+  const here = S.navHere;
+  const go = async () => {
+    S.popping = true;
+    try { await routeTo(st); } catch (er) { toast(er.message); } finally { S.popping = false; }
+    try { history.replaceState({ ...st, v: S.view === 'editor' ? 'editor' : st.v, id: S.view === 'editor' ? S.docId : st.id }, ''); } catch { /* ไม่ต้องทำอะไร */ }
+    S.navHere = history.state;
+  };
+  if (S.view === 'editor') leaveEditor(go, () => { try { history.pushState(here, ''); } catch { /* ไม่ต้องทำอะไร */ } });
+  else go();
+});
 
 // ------------------------------------------------------------------ โครงหน้า: แถบซ้าย | เนื้อหา | ผู้ช่วย AI
 const NAV = [['home', 'หน้าแรก', '⌂'], ['history', 'เอกสารของฉัน', '☰'], ['forms', 'แม่แบบ', '▦'], ['summary', 'สรุปหนังสือรับ', '✉']];
@@ -170,7 +217,7 @@ function shell(view, main, assist = '') {
         <span class="me-name">${esc(S.ctx?.me?.name || S.me?.full_name || '')}</span>
         <button class="btn ghost small" id="logout" title="ออกจากระบบ">ออก</button></div>
     </aside>
-    <main class="main">${main}</main>
+    <main class="main">${view === 'home' ? '' : '<div class="backbar"><button class="back-btn2" type="button" data-back>‹ ย้อนกลับ</button></div>'}${main}</main>
     ${assist ? `<aside class="assist" aria-label="ผู้ช่วย AI">${assist}</aside>` : ''}
   </div>`;
 }
@@ -218,7 +265,7 @@ function assistPanel() {
 }
 
 function goHome() {
-  S.view = 'home';
+  S.view = 'home'; pushNav('home');
   const main = `<div class="page">
     <h1 class="hello">วันนี้จะทำงานอะไร</h1>
     <p class="muted">สร้างเอกสารใหม่ หรือเปิดเอกสารเดิม</p>
@@ -315,7 +362,7 @@ function bindDocRows(root) {
 
 // ------------------------------------------------------------------ แม่แบบ (คลังแบบฟอร์ม)
 function goForms() {
-  S.view = 'forms';
+  S.view = 'forms'; pushNav('forms');
   if (S.type !== 'memo' && S.type !== 'order') S.type = 'memo';
   const list = forms(S.ctx);
   const main = `<div class="page">
@@ -348,7 +395,7 @@ function goForms() {
 
 // ------------------------------------------------------------------ สรุปหนังสือรับ (หน้ากรอก)
 function goSumInput() {
-  S.view = 'suminput';
+  S.view = 'suminput'; pushNav('suminput');
   const main = `<div class="page"><section class="card">
     <h1 class="hello">สรุปหนังสือที่ได้รับ</h1>
     <p class="muted small">แนบหนังสือ (PDF รูปถ่าย หรือไฟล์ Word) หรือวางข้อความ ระบบสรุปใจความ สิ่งที่ต้องทำ กำหนดส่ง และร่างบันทึกเสนอผู้อำนวยการให้</p>
@@ -405,7 +452,7 @@ function mergeAi(doc, a) {
 
 // ------------------------------------------------------------------ ประวัติ
 async function goHistory() {
-  S.view = 'history';
+  S.view = 'history'; pushNav('history');
   app.innerHTML = shell('history', `<div class="page"><h1 class="hello">เอกสารของฉัน</h1><input id="hq" type="search" placeholder="ค้นหาจากเรื่อง" aria-label="ค้นหาจากเรื่อง"><div id="hl"><p class="muted small">กำลังโหลด…</p></div></div>`);
   bindTop();
   const rows = await db.listDocs(S.me.id).catch((e) => { toast(e.message); return []; });
@@ -427,7 +474,7 @@ async function goHistory() {
 
 // ------------------------------------------------------------------ สรุปหนังสือรับ
 function goSummary() {
-  S.view = 'summary';
+  S.view = 'summary'; pushNav('summary');
   const r = S.summary || {};
   const li = (a) => (a?.length ? `<ul>${a.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="muted small">-</p>');
   app.innerHTML = shell('summary', `<div class="page"><section class="card">
@@ -459,51 +506,20 @@ function openDoc(doc, id) {
   S.doc = doc; S.docId = id; S.undo = []; S.saveState = id ? 'saved' : ''; S.tab = 'edit'; S.view = 'editor';
   S.drafted = !!S.justDrafted; S.justDrafted = false; S.range = null; S.rangeEl = null; S.curItem = null;
   if (!S.doc.signer) S.doc.signer = { name: '', position: [] };
-  if (doc.type !== 'claim') { openPaper(id); return; }
-  app.innerHTML = `${topbar(`<span class="save" id="save"></span>`)}
-  <div class="tabs"><button data-tab="edit" class="on">แก้ไข</button><button data-tab="preview">ดูตัวอย่าง</button></div>
-  <main class="editor" data-tab="edit">
-    <section class="pane edit" id="edit"></section>
-    <section class="pane preview">
-      <div class="pv-head"><span class="muted small">ตัวอย่างจากไฟล์ Word จริง (การขึ้นหน้าใหม่ดูใน Word)</span></div>
-      <div id="pv" class="pv"><p class="muted center">กำลังสร้างตัวอย่าง…</p></div>
-    </section>
-  </main>
-  <footer class="actions-bar">
-    <button class="status" id="status" type="button" hidden></button>
-    <button class="btn" id="check">ตรวจเอกสาร</button>
-    <button class="btn primary grow" id="dl">ดาวน์โหลด Word</button>
-  </footer>
-  <div id="sheet"></div>`;
-  bindTop();
-  const setTopH = () => document.documentElement.style.setProperty('--top-h', `${$('.top')?.offsetHeight || 52}px`);
-  setTopH();
-  $$('[data-tab]').forEach((b) => {
-    b.onclick = () => {
-      S.tab = b.dataset.tab; $('.editor').dataset.tab = S.tab;
-      $$('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
-      if (S.tab === 'preview') preview(true);
-    };
-  });
-  $('#dl').onclick = guard(async (e) => busy(e.currentTarget, 'กำลังสร้างไฟล์', download));
-  $('#check').onclick = () => openCheck();
-  $('#status').onclick = () => jumpHole(1);
-  window.onresize = () => { setTopH(); fitPreview(); };
-  drawEditor(); showSave(); preview(true);
-  // ร่างจาก AI/แบบฟอร์ม/สรุปหนังสือ ที่ยังไม่เคยบันทึก: บันทึกทันที ไม่ต้องรอให้แก้ก่อน (กันงานหายเมื่อออกจากหน้า)
-  if (!id && hasContent(doc)) { S.saveState = 'dirty'; showSave(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 800); }
+  pushNav('editor', id);
+  openPaper(id);
 }
 
 const hasContent = (d) => !!d && (d.type === 'claim'
   ? !!((d.trips || []).length || (d.claims || []).length || cleanText(d.project) || cleanText(d.eventName))
   : (!!cleanText(d.subject) || (d.paras || []).some((p) => cleanText(p) && p !== PAGE_BREAK)));
 const docSubject = (d) => (d.type === 'claim' ? claimTitle(d) : d.subject);
-async function leaveEditor(next) {
+async function leaveEditor(next, onCancel) {
   if (S.view === 'editor') {
     if (S.saveState === 'error') S.saveState = 'dirty';
     await saveNow();
     if (S.saveState !== 'saved' && S.saveState !== '' && hasContent(S.doc)
-      && !confirm('ยังบันทึกเอกสารไม่สำเร็จ ถ้าออกตอนนี้ ข้อความที่แก้ล่าสุดอาจหายไป ออกจากหน้านี้หรือไม่?')) return;
+      && !confirm('ยังบันทึกเอกสารไม่สำเร็จ ถ้าออกตอนนี้ ข้อความที่แก้ล่าสุดอาจหายไป ออกจากหน้านี้หรือไม่?')) { onCancel?.(); return; }
   }
   next();
 }
@@ -550,17 +566,12 @@ function openPaper(id) {
 }
 const MODES = [['read', 'อ่าน'], ['type', 'พิมพ์'], ['focus', 'โฟกัส']];
 
-function drawEditor() {
-  if (S.doc.type === 'claim') {
-    drawClaimEditor($('#edit'), { doc: () => S.doc, people: S.people, norm, findPerson, changed, pushUndo, guard, confirm: (m) => confirm(m) });
-    return;
-  }
-  drawPaper();
-}
+function drawEditor() { drawPaper(); }
 function drawPaper() {
   const d = S.doc; if (!$('#zoomer')) return;
   const y = window.scrollY;
   hideFloat();
+  if (d.type === 'claim') { drawClaimPaper(); window.scrollTo(0, y); return; }
   $('#rbwrap').innerHTML = ribbonHtml(d);
   $('#edai').innerHTML = aiPanelHtml(d);
   $('#zoomer').innerHTML = P.paperHtml(d, { roles: ROLES, people: S.people });
@@ -571,6 +582,206 @@ function drawPaper() {
   bindRibbon($('#rbwrap')); bindAi(); bindPaper($('#paper'));
   fitPaper(); updateHoles(); paperStats();
   window.scrollTo(0, y);
+}
+
+// ---------- ชุดขออนุมัติใช้เงิน+เบิก บนกระดาษ (ทุกหน้าของไฟล์ Word เรียงต่อกัน) ----------
+function drawClaimPaper() {
+  const d = S.doc;
+  $('#rbwrap').innerHTML = claimRibbonHtml(d);
+  $('#edai').innerHTML = claimSideHtml();
+  $('#zoomer').innerHTML = CP.claimPagesHtml(d, { people: S.people });
+  if (S.mode === 'read') {
+    $$('#paper [contenteditable]').forEach((el) => { el.contentEditable = 'false'; });
+    $$('#paper select, #paper .p-add, #paper .cp-tool').forEach((el) => { el.disabled = true; });
+  }
+  bindClaimRibbon($('#rbwrap')); bindClaimSide(); bindPaper($('#paper')); bindClaimPaper($('#paper'));
+  fitPaper(); updateClaimSide(); claimStats();
+}
+// ผู้ใช้เริ่มแก้ช่องที่ระบบเขียนให้ (เรื่อง/เนื้อหาบันทึก หมายเหตุ ๘๗๐๘ หมายเหตุ บก ๑๑๑)
+function claimTake(el) {
+  if (S.doc.type !== 'claim') return;
+  const k = CP.takeOverAuto(S.doc, el.dataset.p || `${el.dataset.list}.${el.dataset.i}`);
+  if (!k) return;
+  el.removeAttribute('data-c');
+  toast(k === 'memo' ? 'เปลี่ยนเป็นพิมพ์บันทึกเอง ระบบจะไม่เขียนเรื่องและเนื้อหาให้อีก (กด "ให้ระบบเขียนให้อีกครั้ง" ได้)' : 'เปลี่ยนเป็นพิมพ์หมายเหตุเอง', 5000);
+}
+// อัปเดตตัวเลขที่คำนวณ (ยอดรวม คำอ่านเงิน ชั่วโมง) ระหว่างพิมพ์ โดยไม่วาดกระดาษใหม่
+let syncTimer = null;
+function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(syncClaim, 180); }
+function syncClaim() {
+  const live = $('#paper'); if (!live || S.doc?.type !== 'claim' || S.view !== 'editor') return;
+  const tmp = document.createElement('div'); tmp.innerHTML = CP.claimPagesHtml(S.doc, { people: S.people });
+  const sel = '[data-c], [data-p], [data-page]';
+  const a = $$(sel, live); const b = $$(sel, tmp.firstElementChild);
+  const same = a.length === b.length && a.every((x, i) => x.dataset.p === b[i].dataset.p && x.hasAttribute('data-c') === b[i].hasAttribute('data-c') && x.dataset.page === b[i].dataset.page);
+  if (!same) { redrawKeepFocus(); return; }
+  const act = document.activeElement;
+  a.forEach((x, i) => {
+    if (x === act || x.contains(act) || x.hasAttribute('data-page')) return;
+    const y = b[i];
+    if (x.tagName === 'SELECT') { if (x.value !== y.value) x.value = y.value; return; }
+    if (x.innerHTML !== y.innerHTML) x.innerHTML = y.innerHTML;
+    if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', y.getAttribute('aria-pressed'));
+  });
+  updateClaimSide(); claimStats();
+}
+function redrawKeepFocus() {
+  const el = document.activeElement?.closest?.('#paper [data-p]');
+  const path = el?.dataset.p; const off = el && el.isContentEditable ? P.caretOffset(el) : -1;
+  drawPaper();
+  if (!path) return;
+  const n = $(`#paper [data-p="${CSS.escape(path)}"]`); if (!n) return;
+  if (n.isContentEditable) P.setCaret(n, off < 0 ? n.textContent.length : Math.min(off, n.textContent.length)); else n.focus();
+}
+function claimStats() {
+  const n = $$('#paper .a4').length;
+  const sp = $('#sbpage'); if (sp) sp.textContent = `${n} หน้า`;
+  const sw = $('#sbwords'); if (sw) sw.textContent = S.doc.parts !== 'b' ? `ประมาณการ ${fmtNum(estimateTotal(S.doc))} บาท` : '';
+}
+// ---------- แผงข้าง: สรุปยอด สารบัญหน้า ปุ่มข้อมูล ----------
+const CDLG = [['project', '📋', 'โครงการ/งบ', 'ข้อมูลโครงการ งบประมาณ อัตราเบี้ยเลี้ยง ค่าน้ำมัน และรถ'], ['trips', '🚗', 'การเดินทาง', 'วันที่ สถานที่ ระยะทาง ครู นักเรียน ภาพแผนที่'],
+  ['claims', '🧾', 'ชุดเบิก', 'สร้าง/แก้ชุดเบิกค่าเดินทาง รายชื่อ อัตรา'], ['signers', '✍', 'ผู้ลงนาม', 'ผู้ลงความเห็นและผู้อนุมัติ']];
+function claimSideHtml() {
+  const wide = window.matchMedia('(min-width: 901px)').matches;
+  return `<div class="ai-box cside">
+    <div class="ai-head"><b>ชุดเอกสาร</b></div>
+    <p class="cs-sum" id="cssum"></p>
+    <div class="row wrap cs-acts">${CDLG.map(([k, , n, t]) => `<button class="btn small" type="button" data-cdlg="${k}" title="${esc(t)}">${n}</button>`).join('')}</div>
+    <details class="cs-toc"${wide ? ' open' : ''}><summary>หน้าในชุดเอกสาร <span id="cscount"></span></summary><ol id="cstoc"></ol></details>
+    <p class="as-note">ยอดเงิน คำอ่าน และเวลาคำนวณให้อัตโนมัติ · ตรวจก่อนใช้งานจริงเสมอ</p>
+  </div>`;
+}
+function bindClaimSide() {
+  $$('#edai [data-cdlg]').forEach((b) => { b.onclick = () => claimDialog(b.dataset.cdlg); });
+}
+function updateClaimSide() {
+  const d = S.doc; const box = $('#cssum'); if (!box) return;
+  const parts = [];
+  if (d.parts !== 'b') { const rem = remainingAfter(d); parts.push(`ประมาณการ <b>${esc(fmtNum(estimateTotal(d)))}</b> บาท · คงเหลือหลังใช้ <b class="${rem < 0 ? 'bad' : ''}">${esc(fmtNum(rem))}</b> บาท`); }
+  if (d.parts !== 'a') (d.claims || []).forEach((c) => parts.push(`ชุดเบิก ${esc(shortDate(c.departDate) || '?')}: <b>${esc(fmtNum(claimCalc(d, c).total))}</b> บาท`));
+  box.innerHTML = parts.join('<br>') || 'ยังไม่มีข้อมูล';
+  const pages = $$('#paper [data-page]');
+  const toc = $('#cstoc');
+  if (toc) {
+    toc.innerHTML = pages.map((x, i) => `<li><button type="button" data-goto="${i}">${esc(x.dataset.page)}</button></li>`).join('');
+    $$('[data-goto]', toc).forEach((b) => { b.onclick = () => pages[+b.dataset.goto]?.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+  }
+  const cc = $('#cscount'); if (cc) cc.textContent = `(${toThai(pages.length)})`;
+}
+// ---------- ริบบอนของชุดเบิก ----------
+const CTABS = [['set', 'ชุดเอกสาร'], ['home', 'แก้ไข'], ['view', 'มุมมอง']];
+function claimRibbonHtml(d) {
+  const t = CTABS.some(([k]) => k === S.ctab) ? S.ctab : 'set';
+  const g = (label, inner) => `<span class="rb-group">${inner}<small>${label}</small></span>`;
+  const b = (attrs, ic, label, title = '') => `<button class="rb" type="button" ${attrs} ${title ? `title="${esc(title)}"` : ''}><i aria-hidden="true">${ic}</i><span>${label}</span></button>`;
+  const panel = (k, inner) => `<div class="rb-panel" data-panel="${k}" ${t === k ? '' : 'hidden'}>${inner}</div>`;
+  const parts = [['all', 'ทั้งชุด'], ['a', 'เฉพาะขออนุมัติใช้เงิน'], ['b', 'เฉพาะเบิกค่าเดินทาง']];
+  return `<div class="ribbon" role="toolbar" aria-label="ริบบอนเครื่องมือ">
+    <div class="rb-tabs" role="tablist">${CTABS.map(([k, n]) => `<button role="tab" type="button" data-ctab="${k}" aria-selected="${t === k}" class="${t === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+    ${panel('set', g('ข้อมูล', CDLG.map(([k, ic, n, tt]) => b(`data-cdlg="${k}"`, ic, n, tt)).join(''))
+      + g('ส่วนที่สร้าง', `<select id="cparts" class="rb-sel" aria-label="ส่วนที่สร้าง">${parts.map(([k, n]) => `<option value="${k}" ${(d.parts || 'all') === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`)
+      + (d.parts !== 'b' ? g('บันทึกข้อความ', b(`id="cmemoauto" aria-pressed="${!!d.memoAuto}"`, '✦', 'เขียนให้อัตโนมัติ', 'ให้ระบบเขียนเรื่องและเนื้อหาบันทึกจากข้อมูลโครงการและการเดินทาง')) : '')
+      + g('ตรวจ', b('id="rbcheck"', '✓', 'ตรวจชุดเอกสาร', 'ตรวจความครบถ้วนและความสอดคล้องข้ามหน้า')))}
+    ${panel('home', g('แก้ไข', b('id="rbundo"', '↶', 'ย้อนกลับ', 'ย้อนการแก้ล่าสุด'))
+      + (d.parts !== 'b' ? g('บันทึกข้อความ', b('id="rbsalute"', '✉', 'เรียน', 'คำขึ้นต้นและผู้รับ') + b('id="rbno"', '#', 'เลขที่หนังสือ', 'รหัสส่วนราชการและเลขที่หนังสือ')) : '')
+      + g('ตัวเลข', b(`id="thdig" aria-pressed="${d.thaiDigits !== false}"`, '๑', 'เลขไทย', 'ใช้เลขไทยทั้งชุด'))
+      + '<span class="rb-hint">แตะช่องบนกระดาษเพื่อพิมพ์ · แตะวันที่เพื่อเลือกวัน · แตะ ☐ เพื่อเลือก</span>')}
+    ${panel('view', g('โหมด', MODES.map(([k, n]) => b(`data-mode="${k}" aria-pressed="${S.mode === k}"`, { read: '👁', type: '✎', focus: '◎' }[k], n)).join(''))
+      + g('ซูม', b('data-zoom="-1"', '−', 'ย่อ') + `<span class="rb-zoom" id="rzlabel">${S.pz ? `${Math.round(S.pz * 100)}%` : 'พอดี'}</span>` + b('data-zoom="1"', '+', 'ขยาย') + b('data-zoom="0"', '⤢', 'พอดีจอ'))
+      + g('ไฟล์', b('id="rbpreview"', '🗎', 'ตัวอย่างไฟล์ Word', 'ดูหน้าตาจากไฟล์ Word จริง รวมการขึ้นหน้าใหม่')))}
+  </div>`;
+}
+function bindClaimRibbon(root) {
+  $$('.ribbon button', root).forEach((el) => el.addEventListener('mousedown', (e) => e.preventDefault()));
+  $$('[data-ctab]', root).forEach((b) => {
+    b.onclick = () => {
+      S.ctab = b.dataset.ctab;
+      $$('[data-ctab]', root).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); });
+      $$('[data-panel]', root).forEach((p) => { p.hidden = p.dataset.panel !== S.ctab; });
+    };
+  });
+  $$('[data-cdlg]', root).forEach((b) => { b.onclick = () => claimDialog(b.dataset.cdlg); });
+  $('#cparts').onchange = (e) => { pushUndo(); S.doc.parts = e.target.value; drawPaper(); changed(); };
+  const ma = $('#cmemoauto'); if (ma) ma.onclick = () => setMemoAuto(!S.doc.memoAuto);
+  $('#rbcheck').onclick = () => openCheck();
+  $('#rbundo').onclick = doUndo;
+  const sal = $('#rbsalute'); if (sal) sal.onclick = () => saluteDialog();
+  const no = $('#rbno'); if (no) no.onclick = () => noDialog();
+  $('#thdig').onclick = () => { pushUndo(); S.doc.thaiDigits = S.doc.thaiDigits === false; drawPaper(); changed(); toast(S.doc.thaiDigits ? 'ใช้เลขไทยทั้งชุด' : 'ใช้เลขอารบิก'); };
+  bindModes(root); bindZoom(root);
+  $('#rbpreview').onclick = () => wordPreview();
+}
+function setMemoAuto(on) {
+  if (on && !S.doc.memoAuto && !confirm('ให้ระบบเขียนเรื่องและเนื้อหาบันทึกให้อีกครั้ง? ข้อความที่พิมพ์เองในเรื่องและเนื้อหาจะถูกแทนที่ (กด "ย้อนกลับ" ได้)')) return;
+  pushUndo();
+  if (on) S.doc.memoAuto = true; else CP.takeOverAuto(S.doc, 'subject');
+  drawPaper(); changed();
+}
+// ---------- คลิกบนกระดาษของชุดเบิก ----------
+function bindClaimPaper(paper) {
+  const fileIn = document.createElement('input'); fileIn.type = 'file'; fileIn.accept = 'image/*'; fileIn.hidden = true; paper.appendChild(fileIn);
+  fileIn.onchange = guard(async () => {
+    const f = fileIn.files[0]; const j = +fileIn.dataset.trip; if (!f) return;
+    try { const m = await mapFromFile(f); pushUndo(); S.doc.trips[j].map = m; } finally { fileIn.value = ''; }
+    drawPaper(); changed();
+  });
+  const act = (t) => {
+    const ck = t.closest('[data-set]');
+    if (ck) {
+      const i = ck.dataset.set.indexOf('='); const path = ck.dataset.set.slice(0, i); const v = ck.dataset.set.slice(i + 1);
+      pushUndo(); setPath(S.doc, path, v); if (path === 'fund') S.doc.prefillBudget = true;
+      drawPaper(); changed(); return true;
+    }
+    const dt = t.closest('[data-dt]'); if (dt) { claimDateDialog(dt.dataset.dt); return true; }
+    const c = t.closest('[data-cact]'); if (!c) return false;
+    const [a, x] = c.dataset.cact.split(':'); const d = S.doc;
+    if (a === 'dlg') claimDialog(x);
+    else if (a === 'memoauto') setMemoAuto(true);
+    else if (a === 'tg') { pushUndo(); d[x] = !d[x]; drawPaper(); changed(); }
+    else if (a === 'addextra') { pushUndo(); (d.extras ||= []).push({ name: '', qty: '', unit: '', price: '', kind: 'use' }); drawPaper(); changed(); $(`#paper [data-p="extras.${d.extras.length - 1}.name"]`)?.focus(); }
+    else if (a === 'rmextra') { const e = d.extras[+x]; if (cleanText(e?.name) && !confirm('ลบรายการนี้?')) return true; pushUndo(); d.extras.splice(+x, 1); drawPaper(); changed(); }
+    else if (a === 'map') { fileIn.dataset.trip = x; fileIn.click(); }
+    else if (a === 'unmap') { if (!confirm('เอาภาพแผนที่ออก?')) return true; pushUndo(); d.trips[+x].map = null; drawPaper(); changed(); }
+    else if (a === 'notesauto') { pushUndo(); d.claims[+x].notesAuto = true; drawPaper(); changed(); }
+    else if (a === 'addnote') {
+      const cl = d.claims[+x]; pushUndo(); CP.takeOverAuto(d, `claims.${x}.notes.0`);
+      cl.notes = [...(cl.notes || []).filter((n, i, arr) => cleanText(n) || i < arr.length - 1), ''];
+      while (cl.notes.length < 3) cl.notes.splice(cl.notes.length - 1, 0, '');
+      drawPaper(); changed(); $(`#paper [data-p="claims.${x}.notes.${cl.notes.length - 1}"]`)?.focus();
+    }
+    return true;
+  };
+  paper.addEventListener('click', (e) => { if (S.mode === 'read') return; if (act(e.target)) e.preventDefault(); });
+  paper.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-set], [data-dt], .cl-map')) { e.preventDefault(); if (S.mode !== 'read') act(e.target); }
+  });
+}
+const getAt = (o, path) => path.split('.').reduce((x, k) => x?.[k], o);
+function claimDateDialog(path) {
+  const cur = getAt(S.doc, path) || '';
+  dialog('เลือกวันที่', `<label class="field"><span>วันที่</span><input type="date" name="date" value="${esc(cur)}"></label>
+    ${/^claims\.\d+\.departDate$/.test(path) ? '<label class="check"><input type="checkbox" name="same" checked> วันที่กลับเป็นวันเดียวกัน</label>' : ''}`, (f) => {
+    pushUndo(); setPath(S.doc, path, f.date.value || '');
+    if (f.same?.checked) setPath(S.doc, path.replace(/departDate$/, 'returnDate'), f.date.value || '');
+    drawPaper(); changed();
+  });
+}
+// หน้าต่างข้อมูลที่ไม่ได้อยู่บนกระดาษตรง ๆ (รายชื่อในการเดินทาง ทะเบียนรถ อัตรา ชุดเบิก) ใช้การ์ดเดิมของ claim-ui
+function claimDialog(kind) {
+  const title = { project: 'โครงการ งบประมาณ อัตรา และรถ', trips: 'การเดินทาง', claims: 'ชุดเบิกค่าเดินทาง', signers: 'ผู้ลงความเห็นและผู้อนุมัติ' }[kind] || 'ข้อมูล';
+  $('#sheet').innerHTML = `<div class="sheet-bg" id="sbg"></div><div class="sheet wide cdlg" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
+    <div class="row between cdlg-h"><h3>${esc(title)}</h3><button class="btn primary small" type="button" id="sclose">เสร็จ</button></div><div id="cdlg" class="editor-cards"></div></div>`;
+  const snap = JSON.stringify(S.doc); let dirty = false;
+  const H = { doc: () => S.doc, people: S.people, norm, findPerson, changed: () => { dirty = true; changed(); }, pushUndo: () => {}, guard, confirm: (m) => confirm(m) };
+  drawClaimEditor($('#cdlg'), H, [kind]);
+  const close = () => {
+    $('#sheet').innerHTML = ''; document.removeEventListener('keydown', onKey);
+    if (dirty || JSON.stringify(S.doc) !== snap) { S.undo.push(JSON.parse(snap)); if (S.undo.length > 30) S.undo.shift(); drawPaper(); changed(); }
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  $('#sclose').onclick = close; $('#sbg').onclick = close;
+  $('.cdlg').focus();
 }
 
 // ---------- ผู้ช่วย AI (ขวา; มือถืออยู่ใต้ริบบอน) ----------
@@ -693,17 +904,20 @@ function bindPaper(paper) {
   paper.addEventListener('input', (e) => {
     const el = e.target.closest('[data-p]'); if (!el || el.tagName === 'SELECT') return;
     if (!S.snapPushed && S.typingSnap) { S.undo.push(JSON.parse(S.typingSnap)); if (S.undo.length > 30) S.undo.shift(); S.snapPushed = true; showUndoChip(); }
+    claimTake(el);
     P.unmarkStale(el);
     if (!el.textContent && el.innerHTML) el.innerHTML = '';
     setPath(S.doc, el.dataset.p, P.fieldValue(el));
-    if (el.classList.contains('mname') || el.classList.contains('sname')) showSugg(el);
+    if (el.classList.contains('mname') || el.classList.contains('sname') || el.classList.contains('cname')) showSugg(el);
     changed();
+    if (S.doc.type === 'claim') scheduleSync();
   });
   paper.addEventListener('keydown', (e) => {
     const el = editableOf(e.target); if (!el) return;
     if ((e.metaKey || e.ctrlKey) && /^[iI]$/.test(e.key)) { e.preventDefault(); return; }   // ไม่มีตัวเอียงในหนังสือราชการ
     if (!$('#sugg').hidden && /^(ArrowDown|ArrowUp|Enter|Escape)$/.test(e.key)) { suggKey(e); return; }
     const item = el.dataset.list !== undefined;
+    if (item && /^(Enter|Backspace|Delete)$/.test(e.key)) claimTake(el);
     if (e.key === 'Enter' && !e.isComposing) {
       if (el.classList.contains('multi')) return;                    // ตำแหน่งผู้ลงนาม: ขึ้นบรรทัดใหม่ได้
       e.preventDefault();
@@ -720,6 +934,7 @@ function bindPaper(paper) {
     e.preventDefault();
     const text = cleanText((e.clipboardData || window.clipboardData)?.getData('text/plain') || '');
     if (!text) return;
+    claimTake(el);
     const parts = text.split(/\n+/);
     if (el.dataset.list !== undefined && parts.length > 1) {          // วางหลายย่อหน้า: แยกเป็นย่อหน้าตามต้นฉบับ
       const { list } = el.dataset; const i = +el.dataset.i; const arr = listArr(list); const rich = isRichList(list);
@@ -734,6 +949,7 @@ function bindPaper(paper) {
   paper.addEventListener('change', (e) => {
     const s = e.target.closest('select[data-p]'); if (!s) return;
     pushUndo(); setPath(S.doc, s.dataset.p, s.value); changed();
+    if (S.doc.type === 'claim') scheduleSync();
   });
   paper.addEventListener('focusout', (e) => {
     const el = e.target;
@@ -799,6 +1015,11 @@ function pickSugg(p) {
   const el = S.suggFor; $('#sugg').hidden = true; if (!el || !p) return;
   pushUndo();
   if (el.classList.contains('sname')) { S.doc.signer = { name: p.name, position: [p.signPosition] }; }
+  else if (el.classList.contains('cname')) {
+    setPath(S.doc, el.dataset.p, p.name);
+    const pp = el.dataset.pos; const cur = pp && pp.split('.').reduce((o, k) => o?.[k], S.doc);
+    if (pp && !cleanText(cur)) setPath(S.doc, pp, /^signers\./.test(pp) ? p.signPosition : p.tablePosition);
+  }
   else { const [, gi, , mi] = el.dataset.p.split('.'); const m = S.doc.groups[+gi].members[+mi]; m.name = p.name; if (!cleanText(m.position)) m.position = p.tablePosition; }
   drawPaper(); changed();
 }
@@ -1015,7 +1236,7 @@ function dateDialog() {
   });
 }
 function saluteDialog() {
-  const d = S.doc; if (d.type !== 'memo') return;
+  const d = S.doc; if (d.type === 'order') return;
   dialog('คำขึ้นต้น / ผู้รับ', `<label class="field"><span>คำขึ้นต้น</span><select name="sal">${SALUTES.map((x) => `<option ${x === (d.salute || 'เรียน') ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
     <label class="field"><span>ผู้รับ (เช่น ผู้อำนวยการโรงเรียน...)</span><input name="to" value="${esc(d.to)}" list="dlgppl"></label>
     <datalist id="dlgppl"><option value="ผู้อำนวยการ${esc(S.ctx.school)}"></datalist>
@@ -1279,7 +1500,10 @@ async function saveNow() {
   saving = (async () => {
     try {
       const id = await db.saveDoc(S.docId, d, docSubject(d));
-      if (S.doc === d) { S.docId = id; if (S.saveState === 'saving') S.saveState = 'saved'; }
+      if (S.doc === d) {
+        S.docId = id; if (S.saveState === 'saving') S.saveState = 'saved';
+        if (S.view === 'editor' && history.state?.wl && history.state.v === 'editor' && !history.state.id) { try { history.replaceState({ ...history.state, id }, ''); S.navHere = history.state; } catch { /* ไม่ต้องทำอะไร */ } }
+      }
     } catch (e) {
       if (S.doc === d) S.saveState = 'error';
       toast(e.message);

@@ -486,3 +486,91 @@ mark.hole { background: #fde7b0; color: inherit; border-radius: 3px; }
   .ed2-ai .hole-acts { margin: 0; flex: 1; justify-content: flex-end; }
   .ed2-ai .ai-more { flex-basis: 100%; margin-top: 2px; }
 }
+
+/* ===== ปุ่มย้อนกลับ ===== */
+.top-left { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.back-btn { background: none; border: 0; color: #fff; font-size: 34px; line-height: 1; width: 40px; height: 40px; margin-left: -6px; border-radius: 10px; cursor: pointer; padding: 0 0 4px; }
+.back-btn:hover { background: rgba(255,255,255,.12); }
+.backbar { max-width: 900px; margin: 0 auto; padding: 10px 20px 0; }
+.back-btn2 { background: none; border: 1px solid var(--line); color: var(--navy-2); border-radius: 10px; padding: 2px 14px 2px 10px; min-height: 38px; font-size: 19px; cursor: pointer; }
+.back-btn2:hover { background: #eef2f7; }
+.backbar + .page { padding-top: 10px; }
+@media (max-width: 760px) { .backbar { padding: 8px 12px 0; } }
+
+/* ===== ชุดขออนุมัติใช้เงิน+เบิก บนกระดาษ A4 (ทุกหน้าเรียงต่อกัน) ===== */
+.cl-stack { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.a4.cl { min-height: calc(var(--cm) * 29.7); }
+.a4.cl.land { width: calc(var(--cm) * 29.7); min-height: calc(var(--cm) * 21); }
+.cl-label { position: absolute; left: 6px; top: 6px; z-index: 3; font: 12px/1.5 system-ui, sans-serif; color: #44546a; background: #eef2f7; border-radius: 4px; padding: 0 6px; }
+.a4.cl .ln { min-height: 1.31em; }
+.a4.cl .c { text-align: center; } .a4.cl .rt { text-align: right; } .a4.cl .b { font-weight: bold; }
+.a4.cl .big { font-size: 24px; }
+.a4.cl .just { text-align: justify; }
+.a4.cl .ind25 { text-indent: calc(var(--cm) * 2.5); }
+.a4.cl .gap { margin-top: 8px; } .a4.cl .gap2 { margin-top: 16px; } .a4.cl .gap3 { margin-top: 24px; }
+.a4.cl .fr { float: right; }
+.a4.cl .tb { display: inline-block; width: calc(var(--cm) * .6); }
+.a4.cl .sp2 { display: inline-block; width: 1.2em; }
+.a4.cl .dl { border-bottom: 1.5px dotted #000; padding: 0 .2em; }
+.a4.cl .f.nodl { border-bottom: 0; padding: 0; }
+.a4.cl .num { white-space: nowrap; }
+.a4.cl .ln.sg { display: flex; align-items: baseline; }
+.a4.cl .lead { flex: 1; min-width: 1.5em; border-bottom: 1.5px dotted #000; margin: 0 .15em; align-self: flex-end; transform: translateY(-.25em); }
+.a4.cl .ln:not(.sg) > .lead { display: inline-block; width: 6em; }
+.a4.cl .dots { border-bottom: 1.5px dotted #000; margin-bottom: .1em; }
+.a4.cl .bline { border-bottom: 1px solid #000; padding-bottom: 4px; margin-bottom: 8px; }
+.a4.cl .cl-sign .ln.c { text-align: center; }
+.a4.cl .ck { cursor: pointer; font-family: "DejaVu Sans", "Segoe UI Symbol", "Apple Symbols", sans-serif; font-size: .85em; border-radius: 3px; padding: 0 1px; }
+.a4.cl .ck:not(.ro):hover, .a4.cl .ck:focus { background: #eef5ff; outline: none; box-shadow: 0 0 0 2px #c7dbf4; }
+.a4.cl .ck.ro { cursor: default; }
+.a4.cl .dt { cursor: pointer; border-radius: 2px; }
+.a4.cl .dt:hover, .a4.cl .dt:focus { background: #eef5ff; outline: none; }
+.a4.cl .dt:empty::before { content: '[' attr(data-ph) ']'; color: #1f7a62; }
+.cl-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.cl-tbl td, .cl-tbl th { border: 1px solid #000; padding: 0 .1cm; vertical-align: top; font-weight: normal; overflow-wrap: anywhere; }
+.cl-tbl th { font-weight: bold; text-align: center; vertical-align: middle; }
+.cl-tbl.nob td { border: 0; padding: 0; }
+.cl-tbl.est, .cl-tbl.bk { margin-top: 8px; }
+.cl-tbl.bk tr.nobd td { border-top: 0; border-bottom: 0; }
+.cl-tbl td.bot { vertical-align: bottom; }
+.cl-tbl tr.h42 { height: calc(var(--cm) * .74); }
+.cl-tbl .muted-p { color: #6b7785; font: 15px/1.5 system-ui, sans-serif; padding: 8px; }
+.cl-tbl.appr td { padding: 0 .15cm; }
+.cl-tbl .rowtools { display: inline-flex; gap: 2px; margin-left: 4px; vertical-align: middle; }
+.cl-tbl .rowtools select.kind { font: 13px/1.2 system-ui, sans-serif; border: 1px solid var(--line); border-radius: 6px; padding: 0 2px; min-height: 0; height: 24px; width: auto; background: #fff; }
+.cl-tbl .rowtools .cp-tool { margin: 0; }
+.ev-h { display: flex; justify-content: space-between; align-items: baseline; } .ev-h span:first-child { width: 8em; }
+.cl-mapbox + .cl-mapbox { margin-top: 24px; }
+.cl-map { margin: 8px auto 0; width: calc(var(--cm) * 16); min-height: calc(var(--cm) * 8.47); border: 1px solid #000; display: grid; place-items: center; text-align: center; cursor: pointer; color: #44546a; font-size: 19px; }
+.cl-map.has { border: 0; min-height: 0; }
+.cl-map img { max-width: 100%; max-height: calc(var(--cm) * 9.5); display: block; }
+.cl-map small { font-size: 15px; color: #6b7785; }
+.cp-tool { font: 13px/1.5 system-ui, sans-serif; border: 1px dashed #9fb3cc; background: #f6f9fd; color: var(--navy-2); border-radius: 6px; padding: 1px 8px; margin: 0 2px; cursor: pointer; vertical-align: middle; text-indent: 0; font-weight: normal; }
+.cp-tool:hover { background: #e8f0fa; }
+.cp-row { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+.cp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font: 13px/1.5 system-ui, sans-serif; color: #2f6b56; background: #eef7f2; border: 1px solid #cfe5d9; border-radius: 6px; padding: 2px 8px; margin: 0 0 6px; }
+.a4.cl > .pg-body > .cp-bar:first-of-type { position: absolute; right: 0; top: calc(var(--cm) * -1.5 + 22px); margin: 0; }
+.cl-empty { width: calc(var(--cm) * 21); max-width: 100%; background: #fff; border: 1px dashed #9fb3cc; border-radius: 10px; padding: 14px 18px; font-size: 19px; }
+.cl-empty p { margin: 4px 0 8px; color: var(--muted); }
+.cl-empty .cp-tool { font-size: 16px; padding: 4px 12px; }
+.ed2[data-mode="read"] .cp-tool, .ed2[data-mode="read"] .cp-bar, .ed2[data-mode="read"] .cp-row, .ed2[data-mode="read"] .rowtools, .ed2[data-mode="read"] .cl-empty { display: none !important; }
+/* แผงข้าง */
+.cside .cs-sum { margin: 0 0 8px; line-height: 1.45; }
+.cside .cs-sum .bad { color: var(--red); }
+.cside .cs-acts { gap: 6px; }
+.cs-toc { margin-top: 10px; }
+.cs-toc summary { cursor: pointer; color: var(--navy-2); }
+.cs-toc ol { margin: 4px 0 0; padding-left: 1.4em; font-size: 17px; }
+.cs-toc button { background: none; border: 0; padding: 1px 0; text-align: left; color: var(--text); cursor: pointer; font: inherit; }
+.cs-toc button:hover { color: var(--navy-2); text-decoration: underline; }
+.sheet.cdlg { max-height: 88vh; } .sheet.cdlg .card { box-shadow: none; border: 1px solid var(--line); margin: 8px 0 0; }
+.cdlg-h { position: sticky; top: -16px; background: #fff; z-index: 2; padding: 4px 0; margin-top: -4px; }
+@media (max-width: 900px) {
+  .cl-stack { align-items: flex-start; }   /* หน้าแนวตั้งพอดีจอ หน้าแนวนอน (หลักฐานการจ่ายเงิน) เลื่อนดูด้านข้าง */
+  .cl-empty { width: calc(var(--cm) * 21); }
+  .cside .cs-sum { flex-basis: 100%; margin: 0; font-size: 16px; }
+  .cside .cs-acts { flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; }
+  .cside .cs-acts .btn { flex: none; }
+  .cside .cs-toc { flex-basis: 100%; margin-top: 0; }
+  .cside .as-note { display: none; }
+}
