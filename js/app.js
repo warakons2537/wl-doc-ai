@@ -805,7 +805,16 @@ function bindRibbon(root) {
   $('#clearfmt').onclick = () => editSel((v, a, b) => {
     const strip = (x) => x.replace(/(?<!\*)\*\*(?!\*)([^*\n]+?)\*\*(?!\*)/g, '$1').replace(/(?<!_)__(?!_)([^_\n]+?)__(?!_)/g, '$1');
     if (a === b) { const nv = strip(v); return [nv, nv.length, nv.length]; }
-    const mid = strip(v.slice(a, b)); return [v.slice(0, a) + mid + v.slice(b), a, a + mid.length];
+    // เลือกข้อความ: เอาเครื่องหมายของช่วงที่ทับกับส่วนที่เลือกออก (รวมกรณีเลือกเฉพาะคำข้างในเครื่องหมาย)
+    const RX = /(?<!\*)\*\*(?!\*)([^*\n]+?)\*\*(?!\*)|(?<!_)__(?!_)([^_\n]+?)__(?!_)/g;
+    const cuts = [];
+    for (const m of v.matchAll(RX)) { const s = m.index; const e = s + m[0].length; if (s < b && e > a) cuts.push([s, e]); }
+    if (!cuts.length) return [v, a, b];
+    const at = (p) => cuts.reduce((n, [s, e]) => n - (p <= s ? 0 : p <= s + 2 ? p - s : p <= e - 2 ? 2 : p <= e ? 2 + p - (e - 2) : 4), p);
+    let nv = ''; let last = 0;
+    for (const [s, e] of cuts) { nv += v.slice(last, s) + v.slice(s + 2, e - 2); last = e; }
+    nv += v.slice(last);
+    return [nv, at(a), at(b)];
   });
   $('#rbundo').onclick = doUndo;
   $('#instable').onclick = () => tableSheet();
