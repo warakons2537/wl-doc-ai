@@ -1,6 +1,6 @@
 // WL เอกสาร AI — ร่างบันทึกข้อความและคำสั่ง โรงเรียนบ้านวังลึก(ยุวนาฏชนูทิศ)
 import * as db from './db.js?v=2';
-import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, marginsOf } from './docx.js?v=3';
+import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf } from './docx.js?v=4';
 import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
@@ -456,7 +456,7 @@ function goSummary() {
 // ------------------------------------------------------------------ ตัวแก้เอกสาร
 function openDoc(doc, id) {
   S.doc = doc; S.docId = id; S.undo = []; S.saveState = id ? 'saved' : ''; S.tab = 'edit'; S.view = 'editor';
-  S.drafted = !!S.justDrafted; S.justDrafted = false;
+  S.drafted = !!S.justDrafted; S.justDrafted = false; S.sel = null; S.lastHole = null;
   if (!S.doc.signer) S.doc.signer = { name: '', position: [] };
   app.innerHTML = `${topbar(`<span class="save" id="save"></span>`)}
   <div class="tabs"><button data-tab="edit" class="on">แก้ไข</button><button data-tab="preview">ดูตัวอย่าง</button></div>
@@ -494,7 +494,7 @@ function openDoc(doc, id) {
 
 const hasContent = (d) => !!d && (d.type === 'claim'
   ? !!((d.trips || []).length || (d.claims || []).length || cleanText(d.project) || cleanText(d.eventName))
-  : (!!cleanText(d.subject) || (d.paras || []).some((p) => cleanText(p))));
+  : (!!cleanText(d.subject) || (d.paras || []).some((p) => cleanText(p) && p !== PAGE_BREAK)));
 const docSubject = (d) => (d.type === 'claim' ? claimTitle(d) : d.subject);
 async function leaveEditor(next) {
   if (S.view === 'editor') {
@@ -640,7 +640,7 @@ function bindEditor() {
       const [kind, at, dir] = b.dataset.mv.split(':');
       const { arr, i } = target(kind, at); const j = i + Number(dir);
       if (j < 0 || j >= arr.length) return;
-      [arr[i], arr[j]] = [arr[j], arr[i]]; drawEditor(); changed();
+      [arr[i], arr[j]] = [arr[j], arr[i]]; S.sel = null; drawEditor(); changed();
     };
   });
   $$('[data-rm]', root).forEach((b) => {
@@ -650,7 +650,7 @@ function bindEditor() {
       const val = arr[i];
       const empty = typeof val === 'string' ? !val.trim() : kind === 'm' ? !cleanText(val?.name) : false;
       if (!empty && !confirm(kind === 'groups' ? 'ลบคณะนี้ทั้งชุด?' : 'ลบรายการนี้?')) return;
-      pushUndo(); arr.splice(i, 1);
+      pushUndo(); arr.splice(i, 1); S.sel = null;
       if ((kind === 'paras') && !arr.length) arr.push('');
       drawEditor(); changed();
     };
@@ -661,18 +661,25 @@ function bindEditor() {
   $('#revgo').onclick = guard(async (e) => revise($('#rev').value.trim(), e.currentTarget));
   $('#rev').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#revgo').click(); } };
   $$('[data-q]', root).forEach((b) => { b.onclick = guard(async () => revise(b.dataset.q, b)); });
-  const u = $('#undo'); if (u) u.onclick = () => {
-    // คืนค่าในออบเจกต์เดิม เพื่อให้การบันทึกที่กำลังทำอยู่ผูกกับเอกสารเดิม (กันเกิดเอกสารซ้ำ)
-    const prev = S.undo.pop(); if (!prev) return;
-    for (const k of Object.keys(S.doc)) Reflect.deleteProperty(S.doc, k);
-    Object.assign(S.doc, prev); drawEditor(); changed(); toast('ย้อนกลับแล้ว');
-  };
+  const u = $('#undo'); if (u) u.onclick = doUndo;
 }
 function target(kind, at) {
   if (kind === 'm') { const [g, m] = at.split('.').map(Number); return { arr: S.doc.groups[g].members, i: m }; }
   return { arr: S.doc[kind], i: Number(at) };
 }
 function focusLast(sel) { const els = $$(sel, $('#edit')); els[els.length - 1]?.focus(); }
+// คืนค่าในออบเจกต์เดิม เพื่อให้การบันทึกที่กำลังทำอยู่ผูกกับเอกสารเดิม (กันเกิดเอกสารซ้ำ)
+function doUndo() {
+  const prev = S.undo.pop(); if (!prev) { toast('ยังไม่มีอะไรให้ย้อนกลับ'); return; }
+  for (const k of Object.keys(S.doc)) Reflect.deleteProperty(S.doc, k);
+  Object.assign(S.doc, prev); S.sel = null; drawEditor(); changed(); toast('ย้อนกลับแล้ว');
+}
+// แสดงปุ่มย้อนกลับในกล่อง AI โดยไม่ต้องวาดหน้าใหม่ (หลังแก้ผ่านริบบอน)
+function showUndoChip() {
+  const chips = $('.ai-box .chips'); if (!chips || $('#undo')) return;
+  const b = document.createElement('button'); b.className = 'chip-btn undo'; b.id = 'undo'; b.type = 'button'; b.textContent = '↶ ย้อนกลับ';
+  b.onclick = doUndo; chips.appendChild(b);
+}
 function pushUndo() { S.undo.push(JSON.parse(JSON.stringify(S.doc))); if (S.undo.length > 20) S.undo.shift(); }
 
 // ------------------------------------------------------------------ ริบบอน 5 แท็บ (บันทึกข้อความ/คำสั่ง)
@@ -713,6 +720,11 @@ function trackSel(root) {
     ['focus', 'select', 'keyup', 'mouseup', 'input', 'touchend'].forEach((ev) => el.addEventListener(ev, save));
   });
 }
+// iPhone: ลากจุดจับเลือกข้อความไม่ส่ง select/keyup เสมอ จึงฟัง selectionchange ของทั้งหน้า
+document.addEventListener('selectionchange', () => {
+  const el = document.activeElement;
+  if (S.view === 'editor' && el?.dataset?.p && el.closest?.('#edit') && typeof el.selectionStart === 'number') S.sel = { p: el.dataset.p, a: el.selectionStart, b: el.selectionEnd };
+});
 function selField() {
   const el = S.sel && $(`#edit [data-p="${S.sel.p}"]`);
   if (!el) { toast('แตะในช่องข้อความที่ต้องการก่อน'); return null; }
@@ -724,7 +736,7 @@ function editSel(fn) {
   const v = el.value; const a = Math.min(S.sel.a, v.length); const b = Math.min(S.sel.b, v.length);
   const [nv, na, nb] = fn(v, a, b);
   if (nv === v) return;
-  pushUndo();
+  pushUndo(); showUndoChip();
   el.value = nv; el.dispatchEvent(new Event('input', { bubbles: true }));
   el.focus(); try { el.setSelectionRange(na, nb); } catch { /* ช่องนี้เลือกข้อความไม่ได้ */ }
   S.sel = { p: el.dataset.p, a: na, b: nb };
@@ -732,9 +744,15 @@ function editSel(fn) {
 const insertText = (txt) => editSel((v, a, b) => [v.slice(0, a) + txt + v.slice(b), a + txt.length, a + txt.length]);
 function toggleFmt(mk) {
   if (S.sel && !RICH_PATH.test(S.sel.p)) { toast('ตัวหนา/ขีดเส้นใต้ ใช้ได้ในเนื้อหาและย่อหน้าท้ายเท่านั้น'); return; }
+  const el = selField(); if (!el) return;
+  const raw = el.value.slice(Math.min(S.sel.a, el.value.length), Math.min(S.sel.b, el.value.length));
+  if (raw.includes('\n')) { toast('เลือกข้อความภายในบรรทัดเดียว'); return; }
   editSel((v, a, b) => {
     const L = mk.length;
     if (v.slice(a - L, a) === mk && v.slice(b, b + L) === mk) return [v.slice(0, a - L) + v.slice(a, b) + v.slice(b + L), a - L, b - L];   // เอาออก
+    const inner = v.slice(a, b);
+    if (inner.length > 2 * L && inner.startsWith(mk) && inner.endsWith(mk)) return [v.slice(0, a) + inner.slice(L, -L) + v.slice(b), a, b - 2 * L];   // เลือกรวมเครื่องหมาย: เอาออก
+    if (!inner.trim()) b = a;             // เลือกแต่ช่องว่าง: ถือว่าวางเคอร์เซอร์
     if (a === b) { const w = 'ข้อความ'; return [v.slice(0, a) + mk + w + mk + v.slice(a), a + L, a + L + w.length]; }
     const sel = v.slice(a, b).replace(/^\s+|\s+$/g, ''); const pre = v.slice(a, b).match(/^\s*/)[0];
     const s0 = a + pre.length;
@@ -768,7 +786,7 @@ function tableSheet() {
   };
 }
 function applyLayout() {
-  const ed = $('.editor'); if (ed) ed.dataset.layout = S.layout || 'both';
+  const ed = $('.editor'); if (ed) ed.dataset.layout = S.doc?.type === 'claim' ? 'both' : (S.layout || 'both');
   fitPreview();
 }
 function bindRibbon(root) {
@@ -789,7 +807,7 @@ function bindRibbon(root) {
     if (a === b) { const nv = strip(v); return [nv, nv.length, nv.length]; }
     const mid = strip(v.slice(a, b)); return [v.slice(0, a) + mid + v.slice(b), a, a + mid.length];
   });
-  $('#rbundo').onclick = () => { const u = $('#undo'); if (u) u.click(); else toast('ยังไม่มีอะไรให้ย้อนกลับ'); };
+  $('#rbundo').onclick = doUndo;
   $('#instable').onclick = () => tableSheet();
   $('#inspb').onclick = () => insertPara(PAGE_BREAK, false);
   $('#inssym').onchange = (e) => { const v = e.target.value; e.target.value = ''; if (v) insertText(v); };
@@ -800,6 +818,7 @@ function bindRibbon(root) {
       const v = Number(el.value);
       if (!Number.isFinite(v) || v < 0.5 || v > 6) { toast('ระยะขอบต้องอยู่ระหว่าง 0.5–6 ซม.'); el.value = marginsOf(S.doc)[el.dataset.mg]; return; }
       const m = { ...marginsOf(S.doc), [el.dataset.mg]: v };
+      if (m.left + m.right > MARGIN_LR_MAX) { toast(`ขอบซ้าย+ขวา รวมกันได้ไม่เกิน ${MARGIN_LR_MAX} ซม.`); el.value = marginsOf(S.doc)[el.dataset.mg]; return; }
       if (Object.keys(MARGIN_DEFAULT).every((k) => m[k] === MARGIN_DEFAULT[k])) delete S.doc.margins; else S.doc.margins = m;
       changed();
     };
@@ -948,7 +967,14 @@ async function revise(instruction, btn, fill = false) {
   const before = JSON.stringify(doc);
   $$('.ai-box button').forEach((b) => { if (b !== btn) b.disabled = true; });
   let r;
-  try { r = await aiOnce(() => busy(btn, 'AI กำลังแก้', () => db.ai('revise', { doc, instruction }))); }
+  // ตาราง/ขึ้นหน้าใหม่ ไม่ส่งให้ AI (กันถูกรวมเป็นความเรียง) แล้วใส่คืนตำแหน่งเดิมหลังได้ผล
+  const keep = []; const send = JSON.parse(before);
+  for (const k of ['paras', 'closing']) {
+    (send[k] || []).forEach((p, i) => { if (p === PAGE_BREAK || isTable(p)) keep.push({ k, i, p }); });
+    send[k] = (send[k] || []).filter((p) => !(p === PAGE_BREAK || isTable(p)));
+  }
+  const hadFmt = /\*\*|__/.test(before);
+  try { r = await aiOnce(() => busy(btn, 'AI กำลังแก้', () => db.ai('revise', { doc: send, instruction: keep.length || hadFmt ? `${instruction} (คงเครื่องหมาย ** และ __ ที่ครอบข้อความไว้ตามเดิม)` : instruction }))); }
   finally { $$('.ai-box button').forEach((b) => { b.disabled = false; }); updateHoles(); }
   if (S.doc !== doc || S.view !== 'editor') return;
   if (JSON.stringify(S.doc) !== before && !confirm('ระหว่างที่ AI แก้ มีการพิมพ์เพิ่มในเอกสาร ใช้ผลจาก AI แทนหรือไม่? (กด "ย้อนกลับ" ได้ภายหลัง)')) return;
@@ -957,6 +983,8 @@ async function revise(instruction, btn, fill = false) {
   const keepGroups = fill ? JSON.parse(JSON.stringify(S.doc.groups || [])) : null;
   mergeAi(S.doc, r.doc);
   if (fill) fillFromAi(S.doc, keepGroups);
+  for (const x of keep) { const arr = S.doc[x.k] || (S.doc[x.k] = []); arr.splice(Math.min(x.i, arr.length), 0, x.p); }
+  if (hadFmt && !/\*\*|__/.test(JSON.stringify([S.doc.paras, S.doc.closing]))) toast('AI ตัดตัวหนา/ขีดเส้นใต้ออก กด "ย้อนกลับ" ได้ถ้าต้องการของเดิม', 6000);
   if (S.doc.type === 'memo') S.doc.to = cleanText(r.doc?.to).replace(/^เรียน\s*/, '') || keepTo;
   drawEditor(); changed(); toast('แก้แล้ว หากไม่ต้องการ กด "ย้อนกลับ"');
 }
@@ -1113,7 +1141,9 @@ function openCheck(aiIssues = null) {
     const doc = S.doc;
     const r = await aiOnce(() => busy(e.currentTarget, 'AI กำลังตรวจ', () => db.ai('proofread', { doc })));
     if (S.doc !== doc || S.view !== 'editor' || !$('.sheet')) return;
-    openCheck((r.issues || []).filter((x) => x && x.find));
+    // ไม่เสนอให้ลบเครื่องหมายตัวหนา/ขีดเส้นใต้ หรือแก้ในตาราง/ขึ้นหน้าใหม่
+    const bare = (x) => String(x ?? '').replace(/\*\*|__/g, '');
+    openCheck((r.issues || []).filter((x) => x && x.find && bare(x.find) !== bare(x.replace) && x.find !== PAGE_BREAK));
   });
 }
 

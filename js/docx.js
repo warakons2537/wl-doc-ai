@@ -46,12 +46,13 @@ export function richRuns(s) {
   return out + run(s.slice(at));
 }
 export const isTable = (p) => /^\s*\|/.test(p);
+// บรรทัดที่ไม่ได้ขึ้นต้นด้วย | ยังนับเป็นแถว (ไม่ให้ข้อความหายจากไฟล์)
 function tableRows(p) {
-  return p.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('|'))
+  return p.split('\n').map((l) => l.trim()).filter(Boolean)
     .map((l) => l.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()));
 }
 // ตารางเส้นทึบ กว้างเต็มพื้นที่พิมพ์ แบ่งคอลัมน์ตามความยาวข้อความ
-function gridTable(p, textWidth) {
+function gridTable(p, textWidth, extra = '') {
   const rows = tableRows(p); if (!rows.length) return '';
   const n = Math.max(...rows.map((r) => r.length));
   rows.forEach((r) => { while (r.length < n) r.push(''); });
@@ -63,21 +64,23 @@ function gridTable(p, textWidth) {
   const trs = rows.map((r) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((v, k) => `<w:tc><w:tcPr><w:tcW w:w="${cols[k]}" w:type="dxa"/></w:tcPr>${para('TableText', richRuns(v))}</w:tc>`).join('')}</w:tr>`);
   return `<w:tbl><w:tblPr><w:tblW w:w="${textWidth}" w:type="dxa"/><w:tblBorders>${B}</w:tblBorders><w:tblLayout w:type="fixed"/>`
     + `<w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="0000"/></w:tblPr>`
-    + `<w:tblGrid>${cols.map((c) => `<w:gridCol w:w="${c}"/>`).join('')}</w:tblGrid>${trs.join('')}</w:tbl>${para('TableText')}`;
+    + `<w:tblGrid>${cols.map((c) => `<w:gridCol w:w="${c}"/>`).join('')}</w:tblGrid>${trs.join('')}</w:tbl>${para('TableText', '', extra)}`;
 }
 // ย่อหน้าเนื้อหา 1 ย่อหน้า: ข้อความจัดรูปแบบ / ขึ้นหน้าใหม่ / ตาราง
 function bodyPara(style, p, extra, textWidth) {
   if (p === PAGE_BREAK) return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
-  if (isTable(p)) return gridTable(p, textWidth);
+  if (isTable(p)) return gridTable(p, textWidth, extra);
   return para(style, richRuns(p), extra);
 }
 
 // ---------- ระยะขอบกระดาษ (ซม.) ค่าเริ่มต้นตามแม่แบบ: บน 1.5 ล่าง 2 ซ้าย 3 ขวา 2 ----------
 export const MARGIN_DEFAULT = { top: 1.5, bottom: 2, left: 3, right: 2 };
+export const MARGIN_LR_MAX = 8;            // ซ้าย+ขวา ไม่เกิน 8 ซม. (พื้นที่พิมพ์ยังพอสำหรับตารางรายชื่อ)
 const TW = 566.93;                        // twip ต่อ 1 ซม.
 export function marginsOf(doc) {
   const m = { ...MARGIN_DEFAULT };
   for (const k of Object.keys(m)) { const v = Number(doc?.margins?.[k]); if (Number.isFinite(v) && v >= 0.5 && v <= 6) m[k] = v; }
+  if (m.left + m.right > MARGIN_LR_MAX) { m.left = MARGIN_DEFAULT.left; m.right = MARGIN_DEFAULT.right; }   // กว้างเกินจนตารางรายชื่อพัง: ใช้ค่าเดิม
   return m;
 }
 const textWidthOf = (doc) => { const m = marginsOf(doc); return Math.round(11906 - (m.left + m.right) * TW); };
@@ -149,7 +152,9 @@ function tableLayout(rows, TEXT_W) {
       const c = Math.min(over, Math.max(0, cols[k] - MIN[k]));
       cols[k] -= c; over -= c;
     }
+    if (over > 0) { const c = Math.min(over, ind); ind -= c; over -= c; }   // ลดระยะเยื้องตารางก่อน
     if (over > 0) cols[2] -= over;        // กรณีสุดโต่ง: ตำแหน่งรับส่วนที่เหลือ
+    for (let k = 0; k < 4; k++) cols[k] = Math.max(300, cols[k]);
   }
   return { cols, ind };
 }
@@ -215,6 +220,11 @@ export async function buildDocx(doc, { JSZip, template, output = 'blob' }) {
     out = out.replace(/<w:pgMar [^>]*\/>/, `<w:pgMar w:top="${tw(m.top)}" w:right="${tw(m.right)}" w:bottom="${tw(m.bottom)}" w:left="${tw(m.left)}" w:header="567" w:footer="567" w:gutter="0"/>`);
   }
   zip.file('word/document.xml', out);
+  if (doc.margins) {                      // จุดแท็บของหัวบันทึกและผู้ลงนามตามความกว้างพื้นที่พิมพ์ใหม่
+    const tw = textWidthOf(doc);
+    const st = await zip.file('word/styles.xml').async('string');
+    zip.file('word/styles.xml', st.replace(/w:pos="9071"/g, `w:pos="${tw}"`).replace(/w:pos="4535"/g, `w:pos="${Math.round(tw / 2)}"`));
+  }
   if (doc.thaiDigits === false) {         // เลขหน้าแบบอารบิกเมื่อไม่ใช้เลขไทย
     for (const f of Object.keys(zip.files).filter((n) => /^word\/header\d+\.xml$/.test(n))) {
       const h = await zip.file(f).async('string');

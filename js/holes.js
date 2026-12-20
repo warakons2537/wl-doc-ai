@@ -21,7 +21,7 @@ export function findHoles(doc) {
   const req = REQUIRED[doc.type];
   const out = [];
   const fs = fields(doc);
-  let paraEmpty = !(doc.paras || []).some((p) => cleanText(p));
+  let paraEmpty = !(doc.paras || []).some((p) => cleanText(p) && cleanText(p) !== '[[ขึ้นหน้าใหม่]]');
   for (const f of fs) {
     const v = String(f.get() ?? '');
     if (!cleanText(v)) {

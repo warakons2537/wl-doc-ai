@@ -74,8 +74,10 @@ export function checkDoc(doc) {
   const E = (msg, fix) => out.push({ level: 'error', msg, fix });
   const W = (msg, fix) => out.push({ level: 'warn', msg, fix });
   const I = (msg) => out.push({ level: 'info', msg });
-  const paras = (doc.paras || []).filter(has);
-  const closing = (doc.closing || []).filter(has);
+  // ย่อหน้าขึ้นหน้าใหม่/ตาราง ไม่นับเป็นข้อความเนื้อหาหรือย่อหน้าสรุป
+  const prose = (p) => has(p) && p.trim() !== '[[ขึ้นหน้าใหม่]]' && !/^\s*\|/.test(p);
+  const paras = (doc.paras || []).filter(prose);
+  const closing = (doc.closing || []).filter(prose);
 
   if (!has(doc.subject)) E('ยังไม่ได้ใส่ "เรื่อง"');
   if (/^\s*เรื่อง\s*/.test(doc.subject || '')) W('ช่องเรื่องไม่ต้องพิมพ์คำว่า "เรื่อง" ซ้ำ', (d) => { d.subject = d.subject.replace(/^\s*เรื่อง\s*/, ''); });
