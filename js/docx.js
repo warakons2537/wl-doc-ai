@@ -3,6 +3,7 @@
 // ทุกย่อหน้าอ้างสไตล์ของแม่แบบ จึงแก้ต่อใน Word ได้เหมือนเอกสารที่พิมพ์เอง
 // ใช้ได้ทั้งเบราว์เซอร์และ Node: buildDocx(doc, { JSZip, template, output })
 import { cleanText, toThaiDigits, toArabicDigits, memoDate, orderDate, beYear, MONTHS } from './thai.js';
+import { protectText, setNoBreak } from './nobreak.js';
 
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -26,7 +27,7 @@ export function makeText(thai) {
   return { fix, raw };
 }
 
-export const t = (s) => String(s).split(NBH).map((x) => (x === '' ? '' : `<w:t xml:space="preserve">${esc(x)}</w:t>`)).join('<w:noBreakHyphen/>');
+export const t = (s) => protectText(String(s)).split(NBH).map((x) => (x === '' ? '' : `<w:t xml:space="preserve">${esc(x)}</w:t>`)).join('<w:noBreakHyphen/>');
 const run = (s, rpr = '') => (s === '' ? '' : `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}${t(s)}</w:r>`);
 const label = (s) => run(s, '<w:rStyle w:val="HeadLabel"/>');
 const dotted = (s) => run(s, '<w:u w:val="dotted"/>');
@@ -244,6 +245,7 @@ async function headerFooter(zip, doc) {
 
 // template: ArrayBuffer/Uint8Array ของแม่แบบที่ตรงกับ doc.type · output: 'blob' (เบราว์เซอร์) หรือ 'uint8array' (Node)
 export async function buildDocx(doc, { JSZip, template, output = 'blob' }) {
+  setNoBreak(doc.noBreak);              // กลุ่มคำห้ามตัดบรรทัด (nobreak.js)
   const zip = await JSZip.loadAsync(template);
   const xml = await zip.file('word/document.xml').async('string');
   const mark = '<w:p><w:pPr><w:pStyle w:val="Body"/></w:pPr><w:r><w:t>{{BODY}}</w:t></w:r></w:p>';

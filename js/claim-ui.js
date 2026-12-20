@@ -3,7 +3,7 @@ import { cleanText } from './thai.js';
 import {
   FUNDS, KINDS, blankTrip, claimFromTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
   memoAuto, fmtNum, shortDate, pageOrder,
-} from './claim.js?v=3';
+} from './claim.js?v=4';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $$ = (s, r) => [...r.querySelectorAll(s)];

@@ -1,8 +1,9 @@
 // หน้ากระดาษ A4 ที่พิมพ์ได้ (บันทึกข้อความ/คำสั่ง): วางแต่ละส่วนของหนังสือตามตำแหน่งจริงของแม่แบบ Word
 // ตัวเลขระยะทั้งหมดตรงกับ templates/*.docx (ขอบ เยื้อง แท็บ ลงนาม) ไฟล์ Word ยังสร้างจาก docx.js เหมือนเดิม
 // ข้อความในเนื้อหาเก็บเป็นข้อความธรรมดา + **ตัวหนา** __ขีดเส้นใต้__ (รูปแบบเดียวกับ docx.js)
-import { PAGE_BREAK, isTable, marginsOf } from './docx.js?v=5';
+import { PAGE_BREAK, isTable, marginsOf } from './docx.js?v=6';
 import { cleanText, toThaiDigits, memoDate, orderDate, beYear } from './thai.js';
+import { markup } from './nobreak.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const HOLE = /\.{3,}|…+/g;
@@ -15,7 +16,9 @@ export const INDENT_CM = 2.5;             // Body เยื้องบรรท
 // contenteditable="plaintext-only" (Safari/Chrome) กันการวางข้อความพร้อมรูปแบบในช่องธรรมดา
 export const PLAIN = (() => { try { const d = document.createElement('div'); d.contentEditable = 'plaintext-only'; return d.contentEditable === 'plaintext-only' ? 'plaintext-only' : 'true'; } catch { return 'true'; } })();
 
-const holes = (s) => esc(s).replace(/\.{3,}|…+/g, (m) => `<mark class="hole">${m}</mark>`);
+const holes0 = (s) => esc(s).replace(/\.{3,}|…+/g, (m) => `<mark class="hole">${m}</mark>`);
+// ช่วงห้ามตัดคำ/ช่วงเสี่ยงตัดคำ (nobreak.js) แล้วทำเครื่องหมาย "..."
+const holes = (s) => markup(s, holes0);
 // ข้อความรูปแบบ → HTML ในกระดาษ
 export function mdToHtml(s) {
   let out = ''; let at = 0; s = String(s ?? '');

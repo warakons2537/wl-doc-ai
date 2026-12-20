@@ -3,8 +3,9 @@
 // ช่วง ข เบิกค่าเดินทาง (ต่อการเดินทาง ๑ ครั้ง): แบบ ๘๗๐๘ ส่วนที่ ๑ (๒ หน้า) → บก ๑๑๑ → หลักฐานการจ่ายเงิน ครู → นักเรียน
 // สร้างจากแม่แบบ templates/memo.docx เดิม (สไตล์ ครุฑ เลขหน้า) แล้วแบ่ง section ตามหน้า
 import { cleanText, toThaiDigits, memoDate, MONTHS, todayISO } from './thai.js';
-import { makeText, memoXml, t, esc, textW } from './docx.js?v=2';
+import { makeText, memoXml, t, esc, textW } from './docx.js?v=6';
 import { checkDoc } from './check.js';
+import { setNoBreak } from './nobreak.js';
 
 // ================================================================== ตัวเลขและวันที่
 const WORD = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
@@ -725,6 +726,7 @@ function dataUrlParts(src) {
 }
 
 export async function buildClaimDocx(doc, { JSZip, template, output = 'blob' }) {
+  setNoBreak(doc.noBreak);              // กลุ่มคำห้ามตัดบรรทัด (nobreak.js)
   const zip = await JSZip.loadAsync(template);
   let xml = await zip.file('word/document.xml').async('string');
   const mark = '<w:p><w:pPr><w:pStyle w:val="Body"/></w:pPr><w:r><w:t>{{BODY}}</w:t></w:r></w:p>';

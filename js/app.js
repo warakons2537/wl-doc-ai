@@ -1,14 +1,15 @@
 // WL เอกสาร AI — ร่างบันทึกข้อความและคำสั่ง โรงเรียนบ้านวังลึก(ยุวนาฏชนูทิศ)
 import * as db from './db.js?v=2';
-import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=5';
+import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=6';
 import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate } from './claim.js?v=3';
-import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=3';
-import * as P from './paper.js?v=2';
-import * as CP from './claim-paper.js?v=1';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView } from './claim.js?v=4';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=4';
+import * as P from './paper.js?v=3';
+import * as CP from './claim-paper.js?v=2';
+import * as NB from './nobreak.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -571,6 +572,7 @@ function drawPaper() {
   const d = S.doc; if (!$('#zoomer')) return;
   const y = window.scrollY;
   hideFloat();
+  prepNoBreak();
   if (d.type === 'claim') { drawClaimPaper(); window.scrollTo(0, y); return; }
   $('#rbwrap').innerHTML = ribbonHtml(d);
   $('#edai').innerHTML = aiPanelHtml(d);
@@ -681,7 +683,8 @@ function claimRibbonHtml(d) {
     ${panel('set', g('ข้อมูล', CDLG.map(([k, ic, n, tt]) => b(`data-cdlg="${k}"`, ic, n, tt)).join(''))
       + g('ส่วนที่สร้าง', `<select id="cparts" class="rb-sel" aria-label="ส่วนที่สร้าง">${parts.map(([k, n]) => `<option value="${k}" ${(d.parts || 'all') === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`)
       + (d.parts !== 'b' ? g('บันทึกข้อความ', b(`id="cmemoauto" aria-pressed="${!!d.memoAuto}"`, '✦', 'เขียนให้อัตโนมัติ', 'ให้ระบบเขียนเรื่องและเนื้อหาบันทึกจากข้อมูลโครงการและการเดินทาง')) : '')
-      + g('ตรวจ', b('id="rbcheck"', '✓', 'ตรวจชุดเอกสาร', 'ตรวจความครบถ้วนและความสอดคล้องข้ามหน้า')))}
+      + g('ตรวจ', b('id="rbcheck"', '✓', 'ตรวจชุดเอกสาร', 'ตรวจความครบถ้วนและความสอดคล้องข้ามหน้า'))
+      + NB_GROUP(g, b))}
     ${panel('home', g('แก้ไข', b('id="rbundo"', '↶', 'ย้อนกลับ', 'ย้อนการแก้ล่าสุด'))
       + (d.parts !== 'b' ? g('บันทึกข้อความ', b('id="rbsalute"', '✉', 'เรียน', 'คำขึ้นต้นและผู้รับ') + b('id="rbno"', '#', 'เลขที่หนังสือ', 'รหัสส่วนราชการและเลขที่หนังสือ')) : '')
       + g('ตัวเลข', b(`id="thdig" aria-pressed="${d.thaiDigits !== false}"`, '๑', 'เลขไทย', 'ใช้เลขไทยทั้งชุด'))
@@ -704,6 +707,7 @@ function bindClaimRibbon(root) {
   $('#cparts').onchange = (e) => { pushUndo(); S.doc.parts = e.target.value; drawPaper(); changed(); };
   const ma = $('#cmemoauto'); if (ma) ma.onclick = () => setMemoAuto(!S.doc.memoAuto);
   $('#rbcheck').onclick = () => openCheck();
+  bindNb();
   $('#rbundo').onclick = doUndo;
   const sal = $('#rbsalute'); if (sal) sal.onclick = () => saluteDialog();
   const no = $('#rbno'); if (no) no.onclick = () => noDialog();
@@ -1143,6 +1147,8 @@ function paperStats() {
 const toThai = (n) => String(n).replace(/[0-9]/g, (c) => '๐๑๒๓๔๕๖๗๘๙'[c]);
 
 // ------------------------------------------------------------------ ริบบอน 5 แท็บ (บันทึกข้อความ/คำสั่ง)
+const NB_GROUP = (g, b) => g('ตัดบรรทัด', b('id="rbnb"', '⇥', 'ตรวจคำขาด', 'หากลุ่มคำที่อาจถูกตัดคนละบรรทัดใน Word') + b('id="rbnbsel"', '⊂⊃', 'ห้ามตัดที่เลือก', 'ลากเลือกคำบนกระดาษ แล้วกดเพื่อไม่ให้แยกบรรทัด'));
+const bindNb = () => { $('#rbnb').onclick = () => nbDialog(); $('#rbnbsel').onclick = () => nbSelected(); };
 const RTABS = [['gov', 'หนังสือราชการ'], ['home', 'หน้าแรก'], ['insert', 'แทรก'], ['layout', 'เค้าโครง'], ['view', 'มุมมอง']];
 const SYMBOLS = ['☐', '☑', '✓', '•', '๏', '–', '“', '”', '°', '×', '÷', '±', '฿', 'ฯ', 'ๆ', '※'];
 function ribbonHtml(d) {
@@ -1157,7 +1163,8 @@ function ribbonHtml(d) {
     ${panel('gov', g('หัวหนังสือ', b('id="rbgaruda"', '🦅', 'ครุฑ', 'แสดง/ไม่แสดงตราครุฑ') + (isMemo ? b('id="rbsalute"', '✉', 'เรียน', 'คำขึ้นต้นและผู้รับ') : '') + b('id="rbno"', '#', 'เลขที่หนังสือ', 'รหัสส่วนราชการและเลขที่หนังสือ'))
       + g('ช่องรอกรอก', b('data-hole="-1"', '‹', 'ก่อนหน้า', 'ไปช่องรอกรอกก่อนหน้า') + b('data-hole="1"', '›', 'ถัดไป', 'ไปช่องรอกรอกถัดไป'))
       + g('ตัวเลข', b(`id="thdig" aria-pressed="${d.thaiDigits !== false}"`, '๑', 'เลขไทย', 'ใช้เลขไทยทั้งฉบับ'))
-      + g('ตรวจ', b('id="rbcheck"', '✓', 'ตรวจ', 'ตรวจรูปแบบตามระเบียบ') + b('id="fixall"', '✦', 'แก้ทั้งหมด', 'แก้จุดที่ระบบแก้ให้ได้ทั้งหมด')))}
+      + g('ตรวจ', b('id="rbcheck"', '✓', 'ตรวจ', 'ตรวจรูปแบบตามระเบียบ') + b('id="fixall"', '✦', 'แก้ทั้งหมด', 'แก้จุดที่ระบบแก้ให้ได้ทั้งหมด'))
+      + NB_GROUP(g, b))}
     ${panel('home', g('รูปแบบตัวอักษร', b('data-fmt="bold"', '<b>B</b>', 'ตัวหนา', 'ตัวหนา: เลือกข้อความแล้วกด') + b('data-fmt="underline"', '<u>U</u>', 'ขีดเส้นใต้', 'ขีดเส้นใต้: เลือกข้อความแล้วกด') + b('data-fmt="removeFormat"', '⌫', 'ล้างรูปแบบ', 'เอาตัวหนา/ขีดเส้นใต้ออก (ไม่เลือก = ทั้งย่อหน้า)'))
       + g('แก้ไข', b('id="rbundo"', '↶', 'ย้อนกลับ', 'ย้อนการแก้ล่าสุด'))
       + '<span class="rb-hint">เลือกข้อความในเนื้อหา จะมีแถบตัวหนา/ขีดเส้นใต้ขึ้นมาให้</span>')}
@@ -1191,6 +1198,7 @@ function bindRibbon(root) {
   $('#thdig').onclick = () => { pushUndo(); S.doc.thaiDigits = S.doc.thaiDigits === false; drawPaper(); changed(); toast(S.doc.thaiDigits ? 'ใช้เลขไทยทั้งฉบับ' : 'ใช้เลขอารบิก'); };
   $('#rbcheck').onclick = () => openCheck();
   $('#fixall').onclick = () => fixAll();
+  bindNb();
   $$('[data-fmt]', root).forEach((b) => { b.onclick = () => fmt(b.dataset.fmt); });
   $('#rbundo').onclick = doUndo;
   $('#instable').onclick = () => tableSheet();
@@ -1439,7 +1447,7 @@ function fixAll() {
   pushUndo();
   let n = 0;
   for (let k = 0; k < 30; k++) {
-    const r = checkDoc(S.doc).find((x) => x.fix);
+    const r = rulesOf(S.doc).find((x) => x.fix);
     if (!r) break;
     const snap = JSON.stringify(S.doc); r.fix(S.doc);
     if (JSON.stringify(S.doc) === snap) break;   // แก้แล้วไม่เปลี่ยน: หยุด กันวนไม่จบ
@@ -1526,7 +1534,54 @@ async function template(type) {
 const makeBlob = async () => (S.doc.type === 'claim'
   ? buildClaimDocx(S.doc, { JSZip: window.JSZip, template: await template('memo'), output: 'blob' })
   : buildDocx(S.doc, { JSZip: window.JSZip, template: await template(S.doc.type), output: 'blob' }));
-const rulesOf = (d) => (d.type === 'claim' ? checkClaim(d) : checkDoc(d));
+const rulesOf = (d) => [...(d.type === 'claim' ? checkClaim(d) : checkDoc(d)), ...nbRule(d)];
+// ---------- ห้ามตัดคำข้ามบรรทัด (nobreak.js) ----------
+function riskyOf(d) {
+  const extra = d.type === 'claim' && d.memoAuto ? (() => { const v = memoView(d); return [{ text: v.subject, where: 'เรื่อง' }, ...(v.paras || []).map((x) => ({ text: x, where: 'เนื้อหา' }))]; })() : [];
+  return NB.findRisky(NB.docTexts(d, extra), { people: S.people || [], school: S.ctx?.school || '', protect: d.noBreak || [] });
+}
+const addNoBreak = (d, arr) => { d.noBreak = [...new Set([...(d.noBreak || []), ...arr.map(NB.norm)])].filter((x) => x.length >= 2); };
+function nbRule(d) {
+  const r = riskyOf(d); if (!r.length) return [];
+  return [{ level: 'warn', msg: `มี ${r.length} กลุ่มคำที่อาจถูกตัดคนละบรรทัดในไฟล์ Word (ชื่อ-สกุล ชื่อสถานที่ คำย่อ ตัวเลขกับหน่วย) เช่น "${r[0].text}" · กด "ตรวจคำขาด" เพื่อเลือกทีละจุด`, fix: (x) => addNoBreak(x, riskyOf(x).map((y) => y.text)) }];
+}
+// ตั้งรายการห้ามตัดและช่วงเสี่ยงก่อนวาดกระดาษ (โหมดอ่านไม่ไฮไลต์)
+function prepNoBreak() {
+  NB.setNoBreak(S.doc.noBreak || []);
+  NB.setRisky(S.mode === 'read' ? [] : riskyOf(S.doc).map((x) => x.text));
+}
+function nbSelected() {
+  const txt = NB.norm(S.range ? S.range.toString() : '');
+  if (txt.length < 2) { toast('ลากเลือกคำบนกระดาษก่อน แล้วกด "ห้ามตัดที่เลือก"'); return; }
+  if (txt.length > 60) { toast('ข้อความยาวเกินไป เลือกเฉพาะคำหรือชื่อที่ไม่ต้องการให้แยกบรรทัด'); return; }
+  pushUndo(); addNoBreak(S.doc, [txt]); drawPaper(); changed(); toast(`ห้ามตัด "${txt}" แล้ว`);
+}
+function nbDialog() {
+  const d = S.doc; const r = riskyOf(d); const prot = d.noBreak || [];
+  const row = (x, i) => `<li class="warn"><span class="ic">▲</span><span class="msg"><b>${esc(x.text)}</b><br><small>${esc(x.label)}${x.where.length ? ` · ${esc(x.where.join(', '))}` : ''}</small></span><button class="btn small" type="button" data-nbadd="${i}">ห้ามตัด</button></li>`;
+  const prow = (x, i) => `<li class="ok"><span class="ic">✓</span><span class="msg">${esc(x)}</span><button class="btn small ghost" type="button" data-nbdel="${i}">เลิก</button></li>`;
+  $('#sheet').innerHTML = `<div class="sheet-bg" id="sbg"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="ตรวจคำขาด" tabindex="-1">
+    <div class="row between"><h3>ตรวจคำขาด (ตัดบรรทัด)</h3><button class="btn ghost small" type="button" id="sclose">ปิด</button></div>
+    <p class="muted small">Word ตัดบรรทัดภาษาไทยตามพจนานุกรมของตัวเอง ชื่อคน ชื่อสถานที่ คำย่อ และตัวเลขกับหน่วย จึงอาจถูกแยกคนละบรรทัด กลุ่มที่ "ห้ามตัด" จะอยู่บรรทัดเดียวกันเสมอในไฟล์ Word (บนกระดาษ: ไฮไลต์ส้ม = เสี่ยง)</p>
+    <h4>อาจถูกตัด (${toThai(r.length)})</h4>
+    ${r.length ? `<button class="btn primary" type="button" id="nball">ห้ามตัดทั้งหมด</button><ul class="issues">${r.map(row).join('')}</ul>` : '<ul class="issues"><li class="ok"><span class="ic">✓</span><span class="msg">ไม่พบกลุ่มคำเสี่ยง</span></li></ul>'}
+    <h4>เพิ่มเอง</h4>
+    <div class="row"><input id="nbin" placeholder="พิมพ์คำหรือชื่อที่ไม่ให้แยกบรรทัด" aria-label="คำที่ห้ามตัด"><button class="btn" type="button" id="nbadd">เพิ่ม</button></div>
+    <p class="muted small">หรือลากเลือกคำบนกระดาษ แล้วกด "ห้ามตัดที่เลือก" ในริบบอน</p>
+    <h4>ห้ามตัดไว้แล้ว (${toThai(prot.length)})</h4>
+    <ul class="issues">${prot.length ? prot.map(prow).join('') : '<li><span class="msg muted">ยังไม่มี</span></li>'}</ul>
+  </div>`;
+  const close = () => { const sh = $('#sheet'); if (sh) sh.innerHTML = ''; document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  $('#sclose').onclick = close; $('#sbg').onclick = close; $('.sheet').focus();
+  const apply = (fn) => { close(); pushUndo(); fn(); drawPaper(); changed(); nbDialog(); };
+  $$('[data-nbadd]').forEach((b) => { b.onclick = () => apply(() => addNoBreak(S.doc, [r[+b.dataset.nbadd].text])); });
+  $$('[data-nbdel]').forEach((b) => { b.onclick = () => apply(() => { S.doc.noBreak = prot.filter((_, i) => i !== +b.dataset.nbdel); }); });
+  const all = $('#nball'); if (all) all.onclick = () => apply(() => addNoBreak(S.doc, r.map((x) => x.text)));
+  const add = () => { const v = NB.norm($('#nbin').value); if (v.length < 2 || v.length > 60) { toast('พิมพ์ ๒–๖๐ ตัวอักษร'); return; } apply(() => addNoBreak(S.doc, [v])); };
+  $('#nbadd').onclick = add; $('#nbin').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+}
 // ช่องเลือกในแบบฟอร์มใช้สัญลักษณ์ Wingdings ของ Word: ในตัวอย่างบนเว็บ (เช่น iPhone ที่ไม่มีฟอนต์นี้) แสดงเป็นอักขระทั่วไปแทน
 const SYM = { '\uF0FE': '\u2611\uFE0E', '\uF0A8': '\u2610\uFE0E', '\uF0A1': '\u25CB\uFE0E' };
 function fixSymbols(root) {

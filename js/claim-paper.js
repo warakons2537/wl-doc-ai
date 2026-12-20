@@ -6,8 +6,9 @@ import { cleanText, toThaiDigits, MONTHS } from './thai.js';
 import {
   FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, fmtNum, bahtText,
   fullDate, shortDate, dateRangeText, num,
-} from './claim.js?v=3';
-import { memoBody, PLAIN } from './paper.js?v=2';
+} from './claim.js?v=4';
+import { memoBody, PLAIN } from './paper.js?v=3';
+import { markup } from './nobreak.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nm = (s) => cleanText(s).replace(/\s+/g, ' ');
@@ -18,9 +19,9 @@ export function claimPagesHtml(d, { people = [] } = {}) {
   const thai = d.thaiDigits !== false;
   const T = (s) => (thai ? toThaiDigits(s) : String(s ?? ''));
   // ---------- ช่อง ----------
-  const F = (path, val, ph = '', cls = '', extra = '') => `<span class="f dl ${cls}" data-p="${path}" data-ph="${esc(ph)}" contenteditable="${PLAIN}" spellcheck="false"${extra}>${esc(T(val ?? ''))}</span>`;
+  const F = (path, val, ph = '', cls = '', extra = '') => `<span class="f dl ${cls}" data-p="${path}" data-ph="${esc(ph)}" contenteditable="${PLAIN}" spellcheck="false"${extra}>${markup(T(val ?? ''), esc)}</span>`;
   const FA = (auto, ...a) => F(a[0], a[1], a[2], a[3], auto ? ' data-c' : '');      // ช่องที่ระบบเขียนให้ (แก้แล้วเลิกเขียนอัตโนมัติ)
-  const V = (s, cls = '') => `<span class="cv ${cls}" data-c>${esc(T(s))}</span>`;   // ค่าคำนวณ
+  const V = (s, cls = '') => `<span class="cv ${cls}" data-c>${markup(T(s), esc)}</span>`;   // ค่าคำนวณ
   const VD = (s) => V(s, 'dl');
   const NAME = (path, val, posPath, ph = 'ชื่อ-สกุล') => F(path, val, ph, 'cname', ` data-pos="${posPath}"`);
   const dmy = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '')); if (!m) return null; const y = +m[1]; return { d: +m[3], m: +m[2], y: y > 2400 ? y : y + 543 }; };

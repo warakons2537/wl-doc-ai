@@ -574,3 +574,8 @@ mark.hole { background: #fde7b0; color: inherit; border-radius: 3px; }
   .cside .cs-toc { flex-basis: 100%; margin-top: 0; }
   .cside .as-note { display: none; }
 }
+
+/* ===== ห้ามตัดคำข้ามบรรทัด (nobreak.js) ===== */
+.a4 .nb { white-space: nowrap; }
+.a4 mark.brk { background: none; color: inherit; border-bottom: 2px dotted #e08a1e; border-radius: 0; }
+.ed2[data-mode="read"] .a4 mark.brk { border-bottom: 0; }
