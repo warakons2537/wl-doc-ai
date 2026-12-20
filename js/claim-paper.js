@@ -6,9 +6,9 @@ import { cleanText, toThaiDigits, MONTHS } from './thai.js';
 import {
   FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, fmtNum, bahtText,
   fullDate, shortDate, dateRangeText, num,
-} from './claim.js?v=4';
-import { memoBody, PLAIN } from './paper.js?v=3';
-import { markup } from './nobreak.js';
+} from './claim.js?v=5';
+import { memoBody, PLAIN } from './paper.js?v=4';
+import { markup } from './nobreak.js?v=2';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nm = (s) => cleanText(s).replace(/\s+/g, ' ');

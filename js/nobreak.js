@@ -1,10 +1,9 @@
 // ห้ามตัดคำข้ามบรรทัด: ภาษาไทยไม่เว้นวรรคระหว่างคำ Word จึงตัดบรรทัดตามพจนานุกรมของตัวเอง
 // ชื่อคน ชื่อสถานที่ คำย่อ ตัวเลขกับหน่วย จึงอาจขาดกลางคำหรือแยกคนละบรรทัด (นาย|วรากร, ตรงต่อ|กิจ)
-// วิธีแก้: กลุ่มคำที่ "ห้ามตัด" (doc.noBreak = รายการข้อความ) ในไฟล์ Word ใส่เว้นวรรคแบบไม่ตัดบรรทัด (U+00A0)
-// และ Word Joiner (U+2060) ระหว่างตัวอักษร (ทีละกลุ่มอักษร ไม่แทรกก่อนสระ/วรรณยุกต์) · บนกระดาษในเว็บใช้ white-space: nowrap
-// ไฟล์นี้ไม่มีเลขเวอร์ชันใน import โดยตั้งใจ: docx.js หลายเวอร์ชันต้องใช้รายการเดียวกัน
+// วิธีแก้: ไฟล์ Word ใส่จุดตัดบรรทัดล่องหนระหว่างคำ ยกเว้นในกลุ่ม "ห้ามตัด" (doc.noBreak + คำประสม BUILTIN)
+// (Word Joiner U+2060 ใช้ไม่ได้: Word บน Mac ไม่ตัดทั้งช่วงระหว่างเว้นวรรค ทำให้บรรทัดถูกยืด) · บนกระดาษในเว็บใช้ white-space: nowrap
+// ทุกไฟล์ต้อง import ด้วยเลขเวอร์ชันเดียวกัน (./nobreak.js?v=N) ให้ใช้รายการชุดเดียวกัน · แก้ไฟล์นี้ต้องเพิ่มเลขทุกที่
 const C = (n) => String.fromCharCode(n);
-export const NB_JOIN = C(0x2060);
 const NBSP = C(160);
 const TH_DIG = '๐๑๒๓๔๕๖๗๘๙';
 const MAX_LEN = 60;                       // กลุ่มยาวเกินไปทำให้บรรทัดก่อนหน้าห่างมาก
@@ -21,25 +20,59 @@ function phraseSrc(p) {
   }).join('');
 }
 
+// ---------- คำประสมในหนังสือราชการ: กันให้อัตโนมัติเสมอ (Word ชอบตัดกลาง เช่น ประจำปี|การศึกษา, เลิศทาง|วิชาการ) ----------
+// กลุ่มสั้นที่สุดที่ไม่ควรแยก (กลุ่มยาวทำให้บรรทัดก่อนหน้าถูกยืดเมื่อจัดแบบกระจายไทย)
+export const BUILTIN = [
+  'ปีการศึกษา', 'ปีงบประมาณ', 'ภาคเรียนที่', 'ครั้งที่', 'ฉบับที่', 'ข้อที่', 'ลำดับที่', 'เลขที่', 'ชั้นปีที่', 'รุ่นที่',
+  'ผู้อำนวยการ', 'เขตพื้นที่การศึกษา', 'ขั้นพื้นฐาน', 'ศึกษาธิการ', 'ศิลปหัตถกรรม', 'เลิศทางวิชาการ',
+  'ข้าราชการ', 'บุคลากรทางการศึกษา', 'ชำนาญการพิเศษ', 'ชำนาญการ', 'ครูผู้ช่วย', 'วิทยฐานะ',
+  'ประธานกรรมการ', 'เลขานุการ', 'คณะกรรมการ', 'งบประมาณ', 'ค่าใช้จ่าย', 'ค่าตอบแทน', 'ค่าใช้สอย', 'ค่าวัสดุ',
+  'ค่าครุภัณฑ์', 'ค่าเบี้ยเลี้ยง', 'ค่าพาหนะ', 'ค่าเช่าที่พัก', 'ไปราชการ', 'เงินอุดหนุน', 'พระราชบัญญัติ',
+];
+
 // ---------- รายการที่ใช้อยู่ (ตั้งก่อนวาดกระดาษ/สร้างไฟล์) ----------
 let LIST = []; let RE = null; let RISKY = []; let RISKY_RE = null;
 const build = (arr) => {
   const u = [...new Set(arr.map(norm).filter((x) => x.length >= 2 && x.length <= MAX_LEN))].sort((a, b) => b.length - a.length);
   return u.length ? new RegExp(u.map(phraseSrc).join('|'), 'g') : null;
 };
-export function setNoBreak(list) { LIST = Array.isArray(list) ? list : []; RE = build(LIST); }
+// AUTO: ชื่อโรงเรียนและรายชื่อบุคลากร (แอปตั้งให้) กันอัตโนมัติเหมือน BUILTIN
+let AUTO = []; let AUTO_SRC = [];
+RE = build(BUILTIN);
+export function setNoBreak(list) { LIST = Array.isArray(list) ? list : []; RE = build([...LIST, ...AUTO, ...BUILTIN]); }
+// ชื่อยาว (เช่น ชื่อโรงเรียน) กันเป็นท่อน: "โรงเรียน" | ชื่อ | "(ชื่อในวงเล็บ)" ให้ขึ้นบรรทัดได้ระหว่างท่อน
+const parts = (x) => String(x || '').replace(/^โรงเรียน(?=\S)/, '').split(/(?=\()/).map((y) => y.trim()).filter((y) => y.length >= 2);
+export function setAuto(list) { AUTO_SRC = (list || []).filter(Boolean); AUTO = (list || []).filter(Boolean).flatMap((x) => (norm(x).length > 20 ? parts(x) : [x])); RE = build([...LIST, ...AUTO, ...BUILTIN]); }
 export function setRisky(list) { RISKY = list || []; RISKY_RE = build(RISKY); }
 export const noBreakList = () => LIST;
 
-const graphemes = (s) => {
-  try { return [...new Intl.Segmenter('th', { granularity: 'grapheme' }).segment(s)].map((x) => x.segment); } catch { return [...s.replace(/(.)([\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]+)/g, '$1$2\u0001')].join('').split('\u0001'); }
-};
-const glueOne = (m) => graphemes(m.replace(/ /g, NBSP)).join(NB_JOIN);
-// สำหรับไฟล์ Word: ใส่ตัวห้ามตัดในกลุ่มคำที่อยู่ในรายการ
+// ---------- ไฟล์ Word ----------
+// Word บน Mac ไม่ตัดคำไทยในไฟล์ที่ระบบสร้าง (ตัดได้แค่ตรงเว้นวรรค) บรรทัดยาวจึงถูกยืดตัวอักษรห่าง
+// จึงใส่จุดตัดบรรทัดล่องหน (U+200B) ระหว่างคำไทยเอง ตามการตัดคำของเบราว์เซอร์ (Intl.Segmenter)
+// และไม่ใส่ในกลุ่มห้ามตัด (เว้นวรรคในกลุ่มเป็นแบบไม่ตัดบรรทัด) · ทดสอบกับ Word บน Mac จริงแล้ว
+export const ZWSP = C(0x200B);
+const THL = /[\u0E01-\u0E2E\u0E30-\u0E45\u0E47-\u0E4E]/;        // อักษรไทย (ไม่รวม ฯ ๆ และเลขไทย)
+let WSEG = null;
+try { WSEG = new Intl.Segmenter('th', { granularity: 'word' }); } catch { WSEG = null; }
 export function protectText(s) {
-  if (!RE || !s) return s;
-  RE.lastIndex = 0;
-  return String(s).replace(RE, glueOne);
+  if (!s) return s;
+  s = String(s).replace(/บาท[ ]+(?=\()/g, `บาท${NBSP}`)     // "บาท (จำนวนเงินตัวอักษร)" ไม่แยกบรรทัด
+    .replace(/(\.{3}|…)[ ]+(?=บาท)/g, `$1${NBSP}`);            // "... บาท" (ช่องเว้นเติมจำนวนเงิน)
+  const prot = [];
+  if (RE) {
+    RE.lastIndex = 0;
+    for (const m of s.matchAll(RE)) prot.push([m.index, m.index + m[0].length]);
+    // เว้นวรรคในกลุ่ม → แบบไม่ตัดบรรทัด (ความยาวข้อความเท่าเดิม ตำแหน่งกลุ่มจึงยังใช้ได้)
+    if (prot.length) s = s.split('').map((c, k) => (c === ' ' && prot.some(([x, y]) => k > x && k < y) ? NBSP : c)).join('');
+  }
+  if (!WSEG || !/[\u0E01-\u0E4E]{2}/.test(s)) return s;
+  const inProt = (k) => prot.some(([x, y]) => k > x && k < y);
+  let out = '';
+  for (const { segment, index } of WSEG.segment(s)) {
+    if (index > 0 && THL.test(s[index - 1]) && THL.test(s[index]) && !inProt(index)) out += ZWSP;
+    out += segment;
+  }
+  return out;
 }
 
 // ---------- กระดาษในเว็บ: ช่วงห้ามตัด (span.nb) และช่วงเสี่ยง (mark.brk) ----------
@@ -85,7 +118,7 @@ const AUTO_GLUED = /^[0-9๐-๙][0-9๐-๙,.]*[ ]?(บาท|น\.)$/;
 
 // texts: [{ text, where }] · people: [{ name }] · school: ชื่อโรงเรียน
 export function findRisky(texts, { people = [], school = '', protect = LIST } = {}) {
-  const prot = (protect || []).map(norm);
+  const prot = [...(protect || []), ...AUTO_SRC, ...BUILTIN].map(norm);
   const covered = (t) => { const n = norm(t); return prot.some((p) => p.includes(n)); };
   const out = new Map();
   const add = (text, kind, label, where) => {

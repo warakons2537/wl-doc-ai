@@ -3,9 +3,9 @@
 // ช่วง ข เบิกค่าเดินทาง (ต่อการเดินทาง ๑ ครั้ง): แบบ ๘๗๐๘ ส่วนที่ ๑ (๒ หน้า) → บก ๑๑๑ → หลักฐานการจ่ายเงิน ครู → นักเรียน
 // สร้างจากแม่แบบ templates/memo.docx เดิม (สไตล์ ครุฑ เลขหน้า) แล้วแบ่ง section ตามหน้า
 import { cleanText, toThaiDigits, memoDate, MONTHS, todayISO } from './thai.js';
-import { makeText, memoXml, t, esc, textW } from './docx.js?v=6';
+import { makeText, memoXml, t, esc, textW } from './docx.js?v=7';
 import { checkDoc } from './check.js';
-import { setNoBreak } from './nobreak.js';
+import { setNoBreak } from './nobreak.js?v=2';
 
 // ================================================================== ตัวเลขและวันที่
 const WORD = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];

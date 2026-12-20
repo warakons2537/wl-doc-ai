@@ -1,15 +1,15 @@
 // WL เอกสาร AI — ร่างบันทึกข้อความและคำสั่ง โรงเรียนบ้านวังลึก(ยุวนาฏชนูทิศ)
 import * as db from './db.js?v=2';
-import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=6';
+import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=7';
 import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView } from './claim.js?v=4';
-import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=4';
-import * as P from './paper.js?v=3';
-import * as CP from './claim-paper.js?v=2';
-import * as NB from './nobreak.js';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView } from './claim.js?v=5';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=5';
+import * as P from './paper.js?v=4';
+import * as CP from './claim-paper.js?v=3';
+import * as NB from './nobreak.js?v=2';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1547,6 +1547,7 @@ function nbRule(d) {
 }
 // ตั้งรายการห้ามตัดและช่วงเสี่ยงก่อนวาดกระดาษ (โหมดอ่านไม่ไฮไลต์)
 function prepNoBreak() {
+  NB.setAuto([S.ctx?.school, ...(S.people || []).map((x) => x.name)]);
   NB.setNoBreak(S.doc.noBreak || []);
   NB.setRisky(S.mode === 'read' ? [] : riskyOf(S.doc).map((x) => x.text));
 }
