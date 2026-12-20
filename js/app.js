@@ -679,6 +679,17 @@ function target(kind, at) {
 function focusLast(sel) { const els = $$(sel, $('#edit')); els[els.length - 1]?.focus(); }
 function pushUndo() { S.undo.push(JSON.parse(JSON.stringify(S.doc))); if (S.undo.length > 20) S.undo.shift(); }
 
+// โหมด "ให้ AI เติมช่องที่ขาด": คงรายชื่อเดิมในคณะไว้ (AI เติมเฉพาะชื่อที่ยังว่าง ชื่อคณะ และหน้าที่)
+function fillFromAi(doc, keepGroups) {
+  if (!keepGroups || doc.type !== 'order') return;
+  doc.groups = keepGroups.map((g, i) => {
+    const ng = doc.groups?.[i];
+    if (!ng) return g;
+    return { ...g, title: cleanText(ng.title) || g.title, duties: ng.duties?.length ? ng.duties : g.duties,
+      members: g.members.map((m, j) => (cleanText(m.name) || !ng.members?.[j] ? m : { ...m, name: ng.members[j].name, position: m.position || ng.members[j].position })) };
+  });
+}
+
 // ------------------------------------------------------------------ ช่องรอกรอก
 function updateHoles() {
   const d = S.doc; if (!d || S.view !== 'editor') return;
@@ -697,7 +708,9 @@ const HOLE1 = /\.{3,}|…+/g;
 const REQ_PATHS = new Set(['subject', 'dept', 'to', 'org', 'signer.name', 'signer.position']);
 function jumpHole(dir = 1) {
   if (S.tab !== 'edit') $('[data-tab="edit"]')?.click();
-  const els = $$('#edit [data-p]').filter((e) => e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && e.type !== 'date' && e.type !== 'checkbox'));
+  // ใช้ชุดช่องเดียวกับตัวนับ (findHoles): ไม่นับช่อง "ที่" และชื่อกรรมการ
+  const els = $$('#edit [data-p]').filter((e) => (e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && e.type !== 'date' && e.type !== 'checkbox'))
+    && e.dataset.p !== 'no' && !/\.members\.\d+\.name$/.test(e.dataset.p));
   const noBody = !(S.doc.paras || []).some((p) => cleanText(p));
   const spots = [];
   for (const el of els) {
@@ -736,7 +749,8 @@ function openFill() {
     : `<input data-h="${i}" ${h.label === 'ชื่อผู้ลงนาม' ? 'list="fillpeople"' : ''} autocomplete="off">`}</label></li>`).join('')}</ol>
     <datalist id="fillpeople">${S.people.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>
     <div class="row"><button class="btn primary grow" id="fillgo">เติมลงเอกสาร</button></div>
-    <details class="fill-ai"><summary>หรือเล่าข้อมูลให้ AI เติมให้</summary>
+    <details class="fill-ai"><summary>หรือเล่าข้อมูลให้ AI เติมจุด "..." ในเนื้อความ</summary>
+      <p class="muted small">AI เติมได้เฉพาะจุด "..." ในเรื่อง เนื้อหา และคณะกรรมการ ส่วนราชการและผู้ลงนามให้พิมพ์ในช่องด้านบน</p>
       <textarea id="fillai" rows="3" placeholder="เช่น ไปอบรมที่ สพป.สุโขทัย เขต 2 วันที่ 25 ธันวาคม 2569 ใช้เงิน 1,200 บาท จากงบโครงการพัฒนาครู"></textarea>
       <button class="btn" id="fillaigo">ให้ AI เติม</button></details>
   </div>`;
@@ -762,7 +776,7 @@ function openFill() {
   $('#fillaigo').onclick = guard(async (e) => {
     const info = $('#fillai').value.trim();
     if (info.length < 5) throw new Error('เล่าข้อมูลที่ต้องการเติมก่อน');
-    await revise(`เติมจุด "..." และช่องที่ยังว่างในเอกสารด้วยข้อมูลต่อไปนี้เท่านั้น ห้ามแต่งข้อเท็จจริงเพิ่ม จุดใดข้อมูลไม่พอให้คงไว้เป็น "..." เหมือนเดิม: ${info}`, e.currentTarget);
+    await revise(`เติมจุด "..." และช่องที่ยังว่างในเอกสารด้วยข้อมูลต่อไปนี้เท่านั้น ห้ามแต่งข้อเท็จจริงเพิ่ม จุดใดข้อมูลไม่พอให้คงไว้เป็น "..." เหมือนเดิม: ${info}`, e.currentTarget, true);
     if (S.doc === doc) close();
   });
 }
@@ -783,19 +797,21 @@ function fixAll() {
   drawEditor(); changed(); toast(`แก้ให้แล้ว ${n} จุด · กด "ย้อนกลับ" ได้ถ้าไม่ต้องการ`);
 }
 
-async function revise(instruction, btn) {
+async function revise(instruction, btn, fill = false) {
   if (!instruction) throw new Error('พิมพ์สิ่งที่ต้องการให้แก้ก่อน');
   const doc = S.doc;
   const before = JSON.stringify(doc);
   $$('.ai-box button').forEach((b) => { if (b !== btn) b.disabled = true; });
   let r;
   try { r = await aiOnce(() => busy(btn, 'AI กำลังแก้', () => db.ai('revise', { doc, instruction }))); }
-  finally { $$('.ai-box button').forEach((b) => { b.disabled = false; }); }
+  finally { $$('.ai-box button').forEach((b) => { b.disabled = false; }); updateHoles(); }
   if (S.doc !== doc || S.view !== 'editor') return;
   if (JSON.stringify(S.doc) !== before && !confirm('ระหว่างที่ AI แก้ มีการพิมพ์เพิ่มในเอกสาร ใช้ผลจาก AI แทนหรือไม่? (กด "ย้อนกลับ" ได้ภายหลัง)')) return;
   pushUndo();
   const keepTo = S.doc.to;
+  const keepGroups = fill ? JSON.parse(JSON.stringify(S.doc.groups || [])) : null;
   mergeAi(S.doc, r.doc);
+  if (fill) fillFromAi(S.doc, keepGroups);
   if (S.doc.type === 'memo') S.doc.to = cleanText(r.doc?.to).replace(/^เรียน\s*/, '') || keepTo;
   drawEditor(); changed(); toast('แก้แล้ว หากไม่ต้องการ กด "ย้อนกลับ"');
 }
