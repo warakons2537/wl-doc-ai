@@ -40,7 +40,8 @@ export function richRuns(s) {
   let out = ''; let at = 0;
   for (const m of s.matchAll(FMT)) {
     out += run(s.slice(at, m.index));
-    out += m[1] !== undefined ? run(m[1], '<w:b/><w:bCs/>') : run(m[2], '<w:u w:val="single"/>');
+    const bu = m[1] !== undefined && /^__([^_\n]+)__$/.exec(m[1]);   // **__ข้อความ__** = ตัวหนา+ขีดเส้นใต้
+    out += bu ? run(bu[1], '<w:b/><w:bCs/><w:u w:val="single"/>') : m[1] !== undefined ? run(m[1], '<w:b/><w:bCs/>') : run(m[2], '<w:u w:val="single"/>');
     at = m.index + m[0].length;
   }
   return out + run(s.slice(at));
@@ -103,13 +104,14 @@ function bodyParas(list, X, style = 'Body', keepLast = false, tw = TEXT_W) {
 }
 
 // ---------- บันทึกข้อความ ----------
+export const SALUTES = ['เรียน', 'เสนอ', 'กราบเรียน'];
 export function memoXml(d, X, tw = TEXT_W) {
   const date = X.raw(memoDate(d.date, d.dateMode));
   const out = [
     para('MemoHead', label('ส่วนราชการ') + dotted(`  ${X.fix(d.dept)}`) + dottedTab),
     para('MemoHeadNoDate', label('ที่') + dotted(`  ${X.fix(d.no)}`) + dottedTab + label('วันที่') + dotted(`  ${date}`) + dottedTab),
     para('MemoSubject', label('เรื่อง') + dottedTab + dotted(X.fix(d.subject)) + dottedTab),
-    para('Salutation', run(`เรียน ${X.fix(d.to)}`)),
+    para('Salutation', run(`${SALUTES.includes(d.salute) ? d.salute : 'เรียน'} ${X.fix(d.to)}`)),
   ];
   // ย่อหน้าสุดท้ายของเนื้อหา + ย่อหน้าสรุป ให้อยู่หน้าเดียวกับผู้ลงนาม
   const ps = [...lines(d.paras), ...lines(d.closing)].map(X.fix);
@@ -208,6 +210,38 @@ export function bodyXml(doc) {
   return doc.type === 'order' ? orderXml(doc, X, tw) : memoXml(doc, X, tw);
 }
 
+// ---------- หัวกระดาษ ท้ายกระดาษ ลายน้ำ (แทรก/เค้าโครง) ----------
+const JC = { left: 'left', center: 'center', right: 'right' };
+const hfPara = (o, X) => `<w:p><w:pPr><w:pStyle w:val="Normal"/><w:jc w:val="${JC[o.align] || 'right'}"/></w:pPr>${run(X.fix(o.text))}</w:p>`;
+// ลายน้ำแบบเดียวกับที่ Word สร้าง (ข้อความเอียง สีเทาจาง กลางหน้า หลังข้อความ)
+const WM_TYPE = '<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e"><v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/><v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/><v:f eqn="mid @5 @6"/><v:f eqn="mid @8 @5"/><v:f eqn="mid @7 @8"/><v:f eqn="mid @6 @7"/><v:f eqn="sum @6 0 @5"/></v:formulas><v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/><v:textpath on="t" fitshape="t"/><v:handles><v:h position="#0,bottom" xrange="6629,14971"/></v:handles><o:lock v:ext="edit" text="t" shapetype="t"/></v:shapetype>';
+const wmPara = (text, n) => `<w:p><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:noProof/></w:rPr><w:pict>${WM_TYPE}`
+  + `<v:shape id="PowerPlusWaterMarkObject${n}" o:spid="_x0000_s${2048 + n}" type="#_x0000_t136" style="position:absolute;margin-left:0;margin-top:0;width:300pt;height:100pt;rotation:315;z-index:-251657216;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" o:allowincell="f" fillcolor="silver" stroked="f">`
+  + `<v:fill opacity=".5"/><v:textpath style="font-family:&quot;TH SarabunIT๙&quot;;font-size:1pt" string="${esc(text)}"/><w10:wrap anchorx="margin" anchory="margin"/></v:shape></w:pict></w:r></w:p>`;
+async function headerFooter(zip, doc) {
+  const X = makeText(doc.thaiDigits !== false);
+  const head = cleanText(doc.header?.text) ? { ...doc.header, text: cleanText(doc.header.text) } : null;
+  const foot = cleanText(doc.footer?.text) ? { ...doc.footer, text: cleanText(doc.footer.text) } : null;
+  const wm = cleanText(doc.watermark);
+  if (head || wm) {
+    let n = 0;
+    for (const f of Object.keys(zip.files).filter((x) => /^word\/header\d+\.xml$/.test(x)).sort()) {
+      const h = await zip.file(f).async('string');
+      zip.file(f, h.replace('</w:hdr>', () => `${head ? hfPara(head, X) : ''}${wm ? wmPara(wm, ++n) : ''}</w:hdr>`));
+    }
+  }
+  if (foot) {
+    const ns = (await zip.file('word/header1.xml').async('string')).match(/<w:hdr ([^>]*)>/)[1];
+    zip.file('word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:ftr ${ns}>${hfPara(foot, X)}</w:ftr>`);
+    const rels = await zip.file('word/_rels/document.xml.rels').async('string');
+    zip.file('word/_rels/document.xml.rels', rels.replace('</Relationships>', '<Relationship Id="rIdFtr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>'));
+    const ct = await zip.file('[Content_Types].xml').async('string');
+    zip.file('[Content_Types].xml', ct.replace('</Types>', '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>'));
+    const d = await zip.file('word/document.xml').async('string');
+    zip.file('word/document.xml', d.replace('<w:pgSz ', '<w:footerReference w:type="default" r:id="rIdFtr1"/><w:footerReference w:type="first" r:id="rIdFtr1"/><w:pgSz '));
+  }
+}
+
 // template: ArrayBuffer/Uint8Array ของแม่แบบที่ตรงกับ doc.type · output: 'blob' (เบราว์เซอร์) หรือ 'uint8array' (Node)
 export async function buildDocx(doc, { JSZip, template, output = 'blob' }) {
   const zip = await JSZip.loadAsync(template);
@@ -215,6 +249,10 @@ export async function buildDocx(doc, { JSZip, template, output = 'blob' }) {
   const mark = '<w:p><w:pPr><w:pStyle w:val="Body"/></w:pPr><w:r><w:t>{{BODY}}</w:t></w:r></w:p>';
   if (!xml.includes(mark)) throw new Error('แม่แบบเอกสารไม่ถูกต้อง');
   let out = xml.replace(mark, () => bodyXml(doc));
+  if (doc.garuda === false) {             // ไม่แสดงตราครุฑ (หนังสือราชการ > ครุฑ)
+    out = doc.type === 'order' ? out.replace(/<w:p><w:pPr><w:pStyle w:val="OrderGaruda"\/><\/w:pPr>[\s\S]*?<\/w:p>/, '')
+      : out.replace(/<w:r><w:rPr><w:noProof\/><\/w:rPr><w:drawing>[\s\S]*?<\/w:drawing><\/w:r>/, '');
+  }
   if (doc.margins) {                      // ระยะขอบที่ผู้ใช้ตั้งเอง (ริบบอน เค้าโครง)
     const m = marginsOf(doc); const tw = (v) => Math.round(v * TW);
     out = out.replace(/<w:pgMar [^>]*\/>/, `<w:pgMar w:top="${tw(m.top)}" w:right="${tw(m.right)}" w:bottom="${tw(m.bottom)}" w:left="${tw(m.left)}" w:header="567" w:footer="567" w:gutter="0"/>`);
@@ -231,6 +269,7 @@ export async function buildDocx(doc, { JSZip, template, output = 'blob' }) {
       zip.file(f, h.replace(/ \\\* ThaiArabic/g, '').replace(/<w:t>๒<\/w:t>/g, '<w:t>2</w:t>'));
     }
   }
+  await headerFooter(zip, doc);
   const core = await zip.file('docProps/core.xml').async('string');
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   zip.file('docProps/core.xml', core.replace('{{TITLE}}', () => esc(cleanText(doc.subject))).replaceAll('{{NOW}}', () => now));
