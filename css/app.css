@@ -283,3 +283,27 @@ ol.pages { margin: 4px 0 0; padding-left: 26px; font-size: 18px; }
   .actions-bar .status { flex-basis: 100%; margin: 0 0 2px; text-align: center; }
   .rb { padding: 2px 7px; font-size: 18px; } .rb-group { padding: 0 4px 16px; }
 }
+
+/* ===== ริบบอน 5 แท็บ ===== */
+.ribbon { flex-direction: column; align-items: stretch; padding: 0; overflow: hidden; }
+.rb-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); padding: 4px 6px 0; background: #f8fafc; }
+.rb-tabs button { flex: none; border: 0; background: none; padding: 4px 12px 6px; min-height: 38px; cursor: pointer; font-size: 19px; color: var(--muted); border-bottom: 2.5px solid transparent; }
+.rb-tabs button.on { color: var(--navy); font-weight: bold; border-bottom-color: var(--navy); }
+.rb-panel { display: flex; flex-wrap: wrap; gap: 6px 0; align-items: stretch; padding: 6px; }
+.rb-panel[hidden] { display: none; }
+.rb-hint { align-self: center; font-size: 15px; color: var(--muted); padding: 0 8px; max-width: 260px; line-height: 1.25; }
+.rb-sel { width: auto; min-height: 38px; padding: 2px 8px; font-size: 19px; border-radius: 8px; }
+.rb-num { display: inline-flex; flex-direction: column; align-items: center; margin: 0 2px; }
+.rb-num span { font-size: 15px; color: var(--muted); line-height: 1; }
+.rb-num input { width: 64px; padding: 2px 4px; text-align: center; min-height: 34px; font-size: 19px; }
+.rb-zoom { min-width: 52px; text-align: center; align-self: center; font-size: 18px; }
+.para.pb { align-items: center; }
+.pb-line { flex: 1; text-align: center; color: var(--navy-2); font-size: 18px; border-top: 2px dashed #9fb3cc; padding-top: 2px; }
+.para.tbl textarea { font-size: 19px; background: #fbfcfe; white-space: pre; overflow-x: auto; }
+/* มุมมอง: แก้อย่างเดียว / อ่านอย่างเดียว (จอกว้าง) */
+@media (min-width: 901px) {
+  .editor[data-layout="edit"] { grid-template-columns: minmax(0, 860px); justify-content: center; }
+  .editor[data-layout="edit"] .pane.preview { display: none; }
+  .editor[data-layout="read"] { grid-template-columns: minmax(380px, 460px) minmax(0, 1fr); }
+}
+@media (max-width: 900px) { [data-lay] { display: none; } }

@@ -32,6 +32,56 @@ const label = (s) => run(s, '<w:rStyle w:val="HeadLabel"/>');
 const dotted = (s) => run(s, '<w:u w:val="dotted"/>');
 const dottedTab = '<w:r><w:rPr><w:u w:val="dotted"/></w:rPr><w:tab/></w:r>';
 const para = (style, inner = '', extra = '') => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra}</w:pPr>${inner}</w:p>`;
+// ---------- ข้อความจัดรูปแบบในย่อหน้า (ริบบอน หน้าแรก/แทรก) ----------
+// **ตัวหนา**  __ขีดเส้นใต้__ (ไม่ชนกับเส้น ______ ที่เว้นไว้เขียน) · ย่อหน้า [[ขึ้นหน้าใหม่]] · ย่อหน้าที่ขึ้นต้นด้วย | = ตาราง
+export const PAGE_BREAK = '[[ขึ้นหน้าใหม่]]';
+const FMT = /(?<!\*)\*\*(?!\*)([^*\n]+?)\*\*(?!\*)|(?<!_)__(?!_)([^_\n]+?)__(?!_)/g;
+export function richRuns(s) {
+  let out = ''; let at = 0;
+  for (const m of s.matchAll(FMT)) {
+    out += run(s.slice(at, m.index));
+    out += m[1] !== undefined ? run(m[1], '<w:b/><w:bCs/>') : run(m[2], '<w:u w:val="single"/>');
+    at = m.index + m[0].length;
+  }
+  return out + run(s.slice(at));
+}
+export const isTable = (p) => /^\s*\|/.test(p);
+function tableRows(p) {
+  return p.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('|'))
+    .map((l) => l.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()));
+}
+// ตารางเส้นทึบ กว้างเต็มพื้นที่พิมพ์ แบ่งคอลัมน์ตามความยาวข้อความ
+function gridTable(p, textWidth) {
+  const rows = tableRows(p); if (!rows.length) return '';
+  const n = Math.max(...rows.map((r) => r.length));
+  rows.forEach((r) => { while (r.length < n) r.push(''); });
+  const need = [...Array(n)].map((_, k) => Math.max(600, Math.min(4000, Math.max(...rows.map((r) => textW(r[k].replace(/\*\*|__/g, '')))) + 260)));
+  const sum = need.reduce((a, b) => a + b, 0);
+  const cols = need.map((w) => Math.floor((w / sum) * textWidth));
+  cols[n - 1] += textWidth - cols.reduce((a, b) => a + b, 0);
+  const B = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((k) => `<w:${k} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`).join('');
+  const trs = rows.map((r) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((v, k) => `<w:tc><w:tcPr><w:tcW w:w="${cols[k]}" w:type="dxa"/></w:tcPr>${para('TableText', richRuns(v))}</w:tc>`).join('')}</w:tr>`);
+  return `<w:tbl><w:tblPr><w:tblW w:w="${textWidth}" w:type="dxa"/><w:tblBorders>${B}</w:tblBorders><w:tblLayout w:type="fixed"/>`
+    + `<w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="0000"/></w:tblPr>`
+    + `<w:tblGrid>${cols.map((c) => `<w:gridCol w:w="${c}"/>`).join('')}</w:tblGrid>${trs.join('')}</w:tbl>${para('TableText')}`;
+}
+// ย่อหน้าเนื้อหา 1 ย่อหน้า: ข้อความจัดรูปแบบ / ขึ้นหน้าใหม่ / ตาราง
+function bodyPara(style, p, extra, textWidth) {
+  if (p === PAGE_BREAK) return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+  if (isTable(p)) return gridTable(p, textWidth);
+  return para(style, richRuns(p), extra);
+}
+
+// ---------- ระยะขอบกระดาษ (ซม.) ค่าเริ่มต้นตามแม่แบบ: บน 1.5 ล่าง 2 ซ้าย 3 ขวา 2 ----------
+export const MARGIN_DEFAULT = { top: 1.5, bottom: 2, left: 3, right: 2 };
+const TW = 566.93;                        // twip ต่อ 1 ซม.
+export function marginsOf(doc) {
+  const m = { ...MARGIN_DEFAULT };
+  for (const k of Object.keys(m)) { const v = Number(doc?.margins?.[k]); if (Number.isFinite(v) && v >= 0.5 && v <= 6) m[k] = v; }
+  return m;
+}
+const textWidthOf = (doc) => { const m = marginsOf(doc); return Math.round(11906 - (m.left + m.right) * TW); };
+
 const lines = (v) => (Array.isArray(v) ? v : String(v ?? '').split('\n')).map((x) => String(x ?? '')).filter((x) => cleanText(x));
 
 export function signBlock(signer, X) {
@@ -44,13 +94,13 @@ export function signBlock(signer, X) {
   ].join('');
 }
 
-function bodyParas(list, X, style = 'Body', keepLast = false) {
+function bodyParas(list, X, style = 'Body', keepLast = false, tw = TEXT_W) {
   const ps = lines(list).map(X.fix);
-  return ps.map((p, i) => para(style, run(p), keepLast && i === ps.length - 1 ? '<w:keepNext/>' : '')).join('');
+  return ps.map((p, i) => bodyPara(style, p, keepLast && i === ps.length - 1 ? '<w:keepNext/>' : '', tw)).join('');
 }
 
 // ---------- บันทึกข้อความ ----------
-export function memoXml(d, X) {
+export function memoXml(d, X, tw = TEXT_W) {
   const date = X.raw(memoDate(d.date, d.dateMode));
   const out = [
     para('MemoHead', label('ส่วนราชการ') + dotted(`  ${X.fix(d.dept)}`) + dottedTab),
@@ -61,7 +111,7 @@ export function memoXml(d, X) {
   // ย่อหน้าสุดท้ายของเนื้อหา + ย่อหน้าสรุป ให้อยู่หน้าเดียวกับผู้ลงนาม
   const ps = [...lines(d.paras), ...lines(d.closing)].map(X.fix);
   const keepFrom = Math.max(0, ps.length - lines(d.closing).length - 1);
-  out.push(ps.map((p, i) => para('Body', run(p), i >= keepFrom ? '<w:keepNext/>' : '')).join(''));
+  out.push(ps.map((p, i) => bodyPara('Body', p, i >= keepFrom ? '<w:keepNext/>' : '', tw)).join(''));
   out.push(signBlock(d.signer, X));
   return out.join('');
 }
@@ -78,7 +128,7 @@ const TBL_IND = 1417;                     // เริ่มตารางท�
 const PAD = 260;                          // ขอบขวาของเซลล์ 140 + เผื่อ
 
 // คอลัมน์: เลขข้อ | ชื่อ | ตำแหน่ง | หน้าที่ — คำนวณครั้งเดียวต่อเอกสาร ให้ทุกคณะตรงกัน
-function tableLayout(rows) {
+function tableLayout(rows, TEXT_W) {
   if (!rows.length) return null;
   const need = [0, 1, 2, 3].map((k) => Math.ceil(Math.max(...rows.map((r) => textW(r[k])))) + PAD);
   need[0] = Math.max(need[0], 560);
@@ -121,7 +171,7 @@ function memberTable(rows, L) {
     + `<w:tblGrid>${cols.map((c) => `<w:gridCol w:w="${c}"/>`).join('')}</w:tblGrid>${trs.join('')}</w:tbl>`;
 }
 
-function orderXml(d, X) {
+function orderXml(d, X, tw = TEXT_W) {
   const year = beYear(d.date);
   const no = cleanText(d.no) ? X.fix(d.no) : X.raw(`      /${year}`);
   const out = [
@@ -129,10 +179,10 @@ function orderXml(d, X) {
     para('OrderTitle', run(`ที่ ${no}`)),
     para('OrderTitle', run(`เรื่อง ${X.fix(d.subject)}`)),
     para('OrderRule', run('-------------------------------------------------')),
-    bodyParas(d.paras, X),
+    bodyParas(d.paras, X, 'Body', false, tw),
   ];
   const groups = (d.groups || []).map((g, i) => ({ g, rows: memberRows(g?.members || [], i + 1, X) }));
-  const L = tableLayout(groups.flatMap((x) => x.rows));
+  const L = tableLayout(groups.flatMap((x) => x.rows), tw);
   groups.forEach(({ g, rows }, i) => {
     const n = i + 1;
     if (cleanText(g?.title)) out.push(para('ItemHead', run(X.raw(`${n}. `) + X.fix(g.title))));
@@ -141,7 +191,7 @@ function orderXml(d, X) {
     du.forEach((x, j) => out.push(para('Duty', run(j === 0 && !/^มีหน้าที่/.test(x) ? `มีหน้าที่ ${x}` : x))));
   });
   // ย่อหน้าท้ายคำสั่งให้อยู่หน้าเดียวกับวันที่สั่งและผู้ลงนาม
-  out.push(lines(d.closing).map(X.fix).map((p) => para('Body', run(p), '<w:keepNext/>')).join(''));
+  out.push(lines(d.closing).map(X.fix).map((p) => bodyPara('Body', p, '<w:keepNext/>', tw)).join(''));
   out.push(para('SignDate', run(X.raw(`สั่ง ณ วันที่ ${orderDate(d.date, d.dateMode)}`))));
   out.push(signBlock(d.signer, X));
   return out.join('');
@@ -149,7 +199,8 @@ function orderXml(d, X) {
 
 export function bodyXml(doc) {
   const X = makeText(doc.thaiDigits !== false);
-  return doc.type === 'order' ? orderXml(doc, X) : memoXml(doc, X);
+  const tw = textWidthOf(doc);
+  return doc.type === 'order' ? orderXml(doc, X, tw) : memoXml(doc, X, tw);
 }
 
 // template: ArrayBuffer/Uint8Array ของแม่แบบที่ตรงกับ doc.type · output: 'blob' (เบราว์เซอร์) หรือ 'uint8array' (Node)
@@ -158,7 +209,12 @@ export async function buildDocx(doc, { JSZip, template, output = 'blob' }) {
   const xml = await zip.file('word/document.xml').async('string');
   const mark = '<w:p><w:pPr><w:pStyle w:val="Body"/></w:pPr><w:r><w:t>{{BODY}}</w:t></w:r></w:p>';
   if (!xml.includes(mark)) throw new Error('แม่แบบเอกสารไม่ถูกต้อง');
-  zip.file('word/document.xml', xml.replace(mark, () => bodyXml(doc)));
+  let out = xml.replace(mark, () => bodyXml(doc));
+  if (doc.margins) {                      // ระยะขอบที่ผู้ใช้ตั้งเอง (ริบบอน เค้าโครง)
+    const m = marginsOf(doc); const tw = (v) => Math.round(v * TW);
+    out = out.replace(/<w:pgMar [^>]*\/>/, `<w:pgMar w:top="${tw(m.top)}" w:right="${tw(m.right)}" w:bottom="${tw(m.bottom)}" w:left="${tw(m.left)}" w:header="567" w:footer="567" w:gutter="0"/>`);
+  }
+  zip.file('word/document.xml', out);
   if (doc.thaiDigits === false) {         // เลขหน้าแบบอารบิกเมื่อไม่ใช้เลขไทย
     for (const f of Object.keys(zip.files).filter((n) => /^word\/header\d+\.xml$/.test(n))) {
       const h = await zip.file(f).async('string');

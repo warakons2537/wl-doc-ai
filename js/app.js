@@ -1,7 +1,7 @@
 // WL เอกสาร AI — ร่างบันทึกข้อความและคำสั่ง โรงเรียนบ้านวังลึก(ยุวนาฏชนูทิศ)
 import * as db from './db.js?v=2';
-import { buildDocx } from './docx.js?v=2';
-import { cleanText } from './thai.js';
+import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, marginsOf } from './docx.js?v=3';
+import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
@@ -487,7 +487,7 @@ function openDoc(doc, id) {
   $('#check').onclick = () => openCheck();
   $('#status').onclick = () => jumpHole(1);
   window.onresize = () => { setTopH(); fitPreview(); };
-  drawEditor(); showSave(); preview(true);
+  drawEditor(); showSave(); applyLayout(); preview(true);
   // ร่างจาก AI/แบบฟอร์ม/สรุปหนังสือ ที่ยังไม่เคยบันทึก: บันทึกทันที ไม่ต้องรอให้แก้ก่อน (กันงานหายเมื่อออกจากหน้า)
   if (!id && hasContent(doc)) { S.saveState = 'dirty'; showSave(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 800); }
 }
@@ -514,7 +514,9 @@ const tools = (kind, i, n) => `<span class="tools">
   <button data-rm="${kind}:${i}" aria-label="ลบ">✕</button></span>`;
 
 function paraList(kind, arr, ph) {
-  return `${arr.map((p, i) => `<div class="para">${ta(`${kind}.${i}`, p, 3, ph)}${tools(kind, i, arr.length)}</div>`).join('')}
+  return `${arr.map((p, i) => (p === PAGE_BREAK
+    ? `<div class="para pb"><span class="pb-line">ขึ้นหน้าใหม่</span>${tools(kind, i, arr.length)}</div>`
+    : `<div class="para${isTable(p) ? ' tbl' : ''}">${ta(`${kind}.${i}`, p, isTable(p) ? Math.max(3, p.split('\n').length + 1) : 3, ph)}${tools(kind, i, arr.length)}</div>`)).join('')}
     <button class="btn ghost small" data-add="${kind}">+ เพิ่มย่อหน้า</button>`;
 }
 
@@ -534,11 +536,7 @@ function drawEditor() {
         <option value="full" ${d.dateMode !== 'month' ? 'selected' : ''}>ระบุวันที่เต็ม</option>
         <option value="month" ${d.dateMode === 'month' ? 'selected' : ''}>เว้นช่องวันที่ไว้เขียนเอง</option></select></label></div>`;
   $('#edit').innerHTML = `
-    <div class="ribbon" role="toolbar" aria-label="เครื่องมือหนังสือราชการ">
-      <span class="rb-group"><button class="rb" data-hole="-1" title="ไปช่องรอกรอกก่อนหน้า">‹ ก่อนหน้า</button><button class="rb" data-hole="1" title="ไปช่องรอกรอกถัดไป">ถัดไป ›</button><small>ช่องรอกรอก</small></span>
-      <span class="rb-group"><button class="rb" id="thdig" aria-pressed="${d.thaiDigits !== false}" title="ใช้เลขไทยทั้งฉบับ">๑๒๓ เลขไทย</button><small>ตัวเลข</small></span>
-      <span class="rb-group"><button class="rb" id="rbcheck" title="ตรวจรูปแบบตามระเบียบ">ตรวจ</button><button class="rb" id="fixall" title="แก้จุดที่ระบบแก้ให้ได้ทั้งหมด">แก้ทั้งหมด</button><small>ตรวจ</small></span>
-    </div>
+    ${ribbonHtml(d)}
     <div class="card ai-box">
       <div class="doc-card"><span class="dc-ic" aria-hidden="true">▤</span><span><small>กำลังเปิดอยู่ · ${esc(TYPE_NAME[d.type])}</small><b id="dctitle">${esc(cleanText(d.subject) || '(ยังไม่มีเรื่อง)')}</b></span></div>
       <p class="hole-line" id="holeline"></p>
@@ -659,9 +657,7 @@ function bindEditor() {
   });
   $$('[data-hole]', root).forEach((b) => { b.onclick = () => jumpHole(+b.dataset.hole); });
   $('#fill').onclick = () => openFill();
-  $('#thdig').onclick = (e) => { S.doc.thaiDigits = S.doc.thaiDigits === false; e.currentTarget.setAttribute('aria-pressed', S.doc.thaiDigits); changed(); toast(S.doc.thaiDigits ? 'ใช้เลขไทยทั้งฉบับ' : 'ใช้เลขอารบิก'); };
-  $('#rbcheck').onclick = () => openCheck();
-  $('#fixall').onclick = () => fixAll();
+  bindRibbon(root);
   $('#revgo').onclick = guard(async (e) => revise($('#rev').value.trim(), e.currentTarget));
   $('#rev').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#revgo').click(); } };
   $$('[data-q]', root).forEach((b) => { b.onclick = guard(async () => revise(b.dataset.q, b)); });
@@ -678,6 +674,155 @@ function target(kind, at) {
 }
 function focusLast(sel) { const els = $$(sel, $('#edit')); els[els.length - 1]?.focus(); }
 function pushUndo() { S.undo.push(JSON.parse(JSON.stringify(S.doc))); if (S.undo.length > 20) S.undo.shift(); }
+
+// ------------------------------------------------------------------ ริบบอน 5 แท็บ (บันทึกข้อความ/คำสั่ง)
+const RTABS = [['gov', 'หนังสือราชการ'], ['home', 'หน้าแรก'], ['insert', 'แทรก'], ['layout', 'เค้าโครง'], ['view', 'มุมมอง']];
+const SYMBOLS = ['☐', '☑', '✓', '•', '๏', '–', '“', '”', '°', '×', '÷', '±', '฿', 'ฯ', 'ๆ', '※'];
+const RICH_PATH = /^(paras|closing)\.\d+$/;
+function ribbonHtml(d) {
+  const t = S.rtab || 'gov';
+  const m = marginsOf(d);
+  const g = (label, inner) => `<span class="rb-group">${inner}<small>${label}</small></span>`;
+  const b = (attrs, label, title = '') => `<button class="rb" type="button" ${attrs} ${title ? `title="${esc(title)}"` : ''}>${label}</button>`;
+  const panel = (k, inner) => `<div class="rb-panel" data-panel="${k}" ${t === k ? '' : 'hidden'}>${inner}</div>`;
+  const zoomLabel = S.zoom ? `${Math.round(S.zoom * 100)}%` : 'พอดี';
+  return `<div class="ribbon" role="toolbar" aria-label="ริบบอนเครื่องมือ">
+    <div class="rb-tabs" role="tablist">${RTABS.map(([k, n]) => `<button role="tab" type="button" data-rtab="${k}" aria-selected="${t === k}" class="${t === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+    ${panel('gov', g('ช่องรอกรอก', b('data-hole="-1"', '‹ ก่อนหน้า', 'ไปช่องรอกรอกก่อนหน้า') + b('data-hole="1"', 'ถัดไป ›', 'ไปช่องรอกรอกถัดไป'))
+      + g('ตัวเลข', b(`id="thdig" aria-pressed="${d.thaiDigits !== false}"`, '๑๒๓ เลขไทย', 'ใช้เลขไทยทั้งฉบับ'))
+      + g('ตรวจ', b('id="rbcheck"', 'ตรวจ', 'ตรวจรูปแบบตามระเบียบ') + b('id="fixall"', 'แก้ทั้งหมด', 'แก้จุดที่ระบบแก้ให้ได้ทั้งหมด')))}
+    ${panel('home', g('รูปแบบตัวอักษร', b('data-fmt="**"', '<b>B</b> ตัวหนา', 'ตัวหนา: เลือกข้อความแล้วกด') + b('data-fmt="__"', '<u>U</u> ขีดเส้นใต้', 'ขีดเส้นใต้: เลือกข้อความแล้วกด') + b('id="clearfmt"', 'ล้างรูปแบบ', 'เอาตัวหนา/ขีดเส้นใต้ออก'))
+      + g('แก้ไข', b('id="rbundo"', '↶ ย้อนกลับ', 'ย้อนการแก้ล่าสุด'))
+      + '<span class="rb-hint">ใช้ได้ในเนื้อหาและย่อหน้าท้าย · ในช่องจะเห็นเป็น **หนา** และ __ขีดเส้นใต้__</span>')}
+    ${panel('insert', g('ย่อหน้า', b('id="instable"', '▦ ตาราง', 'แทรกตารางต่อจากย่อหน้าที่เลือก') + b('id="inspb"', '⤓ ขึ้นหน้าใหม่', 'บังคับขึ้นหน้าใหม่ต่อจากย่อหน้าที่เลือก'))
+      + g('ข้อความ', `<select id="inssym" class="rb-sel" aria-label="แทรกสัญลักษณ์"><option value="">Ω สัญลักษณ์</option>${SYMBOLS.map((x) => `<option>${x}</option>`).join('')}</select>`
+        + b('id="insdate"', 'วันที่วันนี้', 'แทรกวันที่วันนี้ตรงเคอร์เซอร์') + b('id="inshole"', '… ช่องกรอก', 'แทรกจุด ... ไว้เติมภายหลัง')))}
+    ${panel('layout', g('ขอบกระดาษ (ซม.)', ['top', 'bottom', 'left', 'right'].map((k) => `<label class="rb-num"><span>${{ top: 'บน', bottom: 'ล่าง', left: 'ซ้าย', right: 'ขวา' }[k]}</span><input type="number" inputmode="decimal" step="0.5" min="0.5" max="6" data-mg="${k}" value="${m[k]}"></label>`).join('')
+        + b('id="mgreset"', 'ตามระเบียบ', `คืนค่าขอบตามแม่แบบ: บน ${MARGIN_DEFAULT.top} ล่าง ${MARGIN_DEFAULT.bottom} ซ้าย ${MARGIN_DEFAULT.left} ขวา ${MARGIN_DEFAULT.right}`))
+      + '<span class="rb-hint">กระดาษ A4 แนวตั้งตามระเบียบงานสารบรรณ</span>')}
+    ${panel('view', g('หน้าจอ', [['both', 'แก้ + ตัวอย่าง'], ['edit', 'แก้อย่างเดียว'], ['read', 'อ่านอย่างเดียว']].map(([k, n]) => b(`data-lay="${k}" aria-pressed="${(S.layout || 'both') === k}"`, n)).join(''))
+      + g('ซูมตัวอย่าง', b('data-zoom="-1"', '−', 'ย่อ') + `<span class="rb-zoom" id="zlabel">${zoomLabel}</span>` + b('data-zoom="1"', '+', 'ขยาย') + b('data-zoom="0"', 'พอดีจอ')))}
+  </div>`;
+}
+
+// จำช่องและตำแหน่งเคอร์เซอร์ล่าสุด เพราะกดปุ่มริบบอนแล้วโฟกัสหลุดจากช่อง
+function trackSel(root) {
+  $$('[data-p]', root).forEach((el) => {
+    if (!(el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['date', 'checkbox', 'number'].includes(el.type)))) return;
+    const save = () => { S.sel = { p: el.dataset.p, a: el.selectionStart ?? el.value.length, b: el.selectionEnd ?? el.value.length }; };
+    ['focus', 'select', 'keyup', 'mouseup', 'input', 'touchend'].forEach((ev) => el.addEventListener(ev, save));
+  });
+}
+function selField() {
+  const el = S.sel && $(`#edit [data-p="${S.sel.p}"]`);
+  if (!el) { toast('แตะในช่องข้อความที่ต้องการก่อน'); return null; }
+  return el;
+}
+// แก้ข้อความในช่องที่เลือก fn(value, a, b) → [ค่าใหม่, เลือกตั้งแต่, ถึง]
+function editSel(fn) {
+  const el = selField(); if (!el) return;
+  const v = el.value; const a = Math.min(S.sel.a, v.length); const b = Math.min(S.sel.b, v.length);
+  const [nv, na, nb] = fn(v, a, b);
+  if (nv === v) return;
+  pushUndo();
+  el.value = nv; el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.focus(); try { el.setSelectionRange(na, nb); } catch { /* ช่องนี้เลือกข้อความไม่ได้ */ }
+  S.sel = { p: el.dataset.p, a: na, b: nb };
+}
+const insertText = (txt) => editSel((v, a, b) => [v.slice(0, a) + txt + v.slice(b), a + txt.length, a + txt.length]);
+function toggleFmt(mk) {
+  if (S.sel && !RICH_PATH.test(S.sel.p)) { toast('ตัวหนา/ขีดเส้นใต้ ใช้ได้ในเนื้อหาและย่อหน้าท้ายเท่านั้น'); return; }
+  editSel((v, a, b) => {
+    const L = mk.length;
+    if (v.slice(a - L, a) === mk && v.slice(b, b + L) === mk) return [v.slice(0, a - L) + v.slice(a, b) + v.slice(b + L), a - L, b - L];   // เอาออก
+    if (a === b) { const w = 'ข้อความ'; return [v.slice(0, a) + mk + w + mk + v.slice(a), a + L, a + L + w.length]; }
+    const sel = v.slice(a, b).replace(/^\s+|\s+$/g, ''); const pre = v.slice(a, b).match(/^\s*/)[0];
+    const s0 = a + pre.length;
+    return [v.slice(0, s0) + mk + sel + mk + v.slice(s0 + sel.length), s0 + L, s0 + L + sel.length];
+  });
+}
+// เพิ่มย่อหน้าใหม่ต่อจากย่อหน้าที่เลือก (ถ้าไม่ได้เลือก ต่อท้ายเนื้อหา)
+function insertPara(text, focus = true) {
+  const m = /^(paras|closing)\.(\d+)$/.exec(S.sel?.p || '');
+  const kind = m ? m[1] : 'paras'; const arr = S.doc[kind];
+  const at = m ? +m[2] + 1 : arr.length;
+  pushUndo(); arr.splice(at, 0, text); drawEditor(); changed();
+  const el = $(`#edit [data-p="${kind}.${at}"]`);
+  if (focus && el) { el.focus(); const i = el.value.indexOf('...'); if (i >= 0) el.setSelectionRange(i, i + 3); }
+  else $(`#edit [data-p="${kind}.${Math.max(0, at - 1)}"]`)?.scrollIntoView({ block: 'center' });
+}
+function tableSheet() {
+  $('#sheet').innerHTML = `<div class="sheet-bg" id="sbg"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="แทรกตาราง" tabindex="-1">
+    <div class="row between"><h3>แทรกตาราง</h3><button class="btn ghost small" id="sclose">ปิด</button></div>
+    <div class="grid2"><label class="field"><span>จำนวนแถว (รวมหัวตาราง)</span><input type="number" id="trows" min="1" max="30" value="3" inputmode="numeric"></label>
+      <label class="field"><span>จำนวนคอลัมน์</span><input type="number" id="tcols" min="1" max="8" value="3" inputmode="numeric"></label></div>
+    <p class="muted small">ในช่องเนื้อหา แต่ละบรรทัดคือ 1 แถว คั่นช่องด้วยเครื่องหมาย | · ใช้ **หัวตาราง** ให้เป็นตัวหนาได้</p>
+    <div class="row"><button class="btn primary grow" id="tgo">แทรกตาราง</button></div></div>`;
+  const close = () => { $('#sheet').innerHTML = ''; };
+  $('#sclose').onclick = close; $('#sbg').onclick = close;
+  $('#tgo').onclick = () => {
+    const r = Math.min(30, Math.max(1, Math.round(+$('#trows').value || 3))); const c = Math.min(8, Math.max(1, Math.round(+$('#tcols').value || 3)));
+    const head = `| ${[...Array(c)].map((_, k) => `**หัวข้อ ${k + 1}**`).join(' | ')} |`;
+    const body = [...Array(r - 1)].map(() => `| ${[...Array(c)].map(() => '...').join(' | ')} |`);
+    close(); insertPara([head, ...body].join('\n'));
+  };
+}
+function applyLayout() {
+  const ed = $('.editor'); if (ed) ed.dataset.layout = S.layout || 'both';
+  fitPreview();
+}
+function bindRibbon(root) {
+  $$('.ribbon button, .ribbon select', root).forEach((el) => { if (el.tagName === 'BUTTON') el.addEventListener('mousedown', (e) => e.preventDefault()); });
+  $$('[data-rtab]', root).forEach((b) => {
+    b.onclick = () => {
+      S.rtab = b.dataset.rtab;
+      $$('[data-rtab]', root).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); });
+      $$('[data-panel]', root).forEach((p) => { p.hidden = p.dataset.panel !== S.rtab; });
+    };
+  });
+  $('#thdig').onclick = (e) => { S.doc.thaiDigits = S.doc.thaiDigits === false; e.currentTarget.setAttribute('aria-pressed', S.doc.thaiDigits); changed(); toast(S.doc.thaiDigits ? 'ใช้เลขไทยทั้งฉบับ' : 'ใช้เลขอารบิก'); };
+  $('#rbcheck').onclick = () => openCheck();
+  $('#fixall').onclick = () => fixAll();
+  $$('[data-fmt]', root).forEach((b) => { b.onclick = () => toggleFmt(b.dataset.fmt); });
+  $('#clearfmt').onclick = () => editSel((v, a, b) => {
+    const strip = (x) => x.replace(/(?<!\*)\*\*(?!\*)([^*\n]+?)\*\*(?!\*)/g, '$1').replace(/(?<!_)__(?!_)([^_\n]+?)__(?!_)/g, '$1');
+    if (a === b) { const nv = strip(v); return [nv, nv.length, nv.length]; }
+    const mid = strip(v.slice(a, b)); return [v.slice(0, a) + mid + v.slice(b), a, a + mid.length];
+  });
+  $('#rbundo').onclick = () => { const u = $('#undo'); if (u) u.click(); else toast('ยังไม่มีอะไรให้ย้อนกลับ'); };
+  $('#instable').onclick = () => tableSheet();
+  $('#inspb').onclick = () => insertPara(PAGE_BREAK, false);
+  $('#inssym').onchange = (e) => { const v = e.target.value; e.target.value = ''; if (v) insertText(v); };
+  $('#insdate').onclick = () => insertText(memoDate(todayISO(), 'full'));
+  $('#inshole').onclick = () => insertText('...');
+  $$('[data-mg]', root).forEach((el) => {
+    el.onchange = () => {
+      const v = Number(el.value);
+      if (!Number.isFinite(v) || v < 0.5 || v > 6) { toast('ระยะขอบต้องอยู่ระหว่าง 0.5–6 ซม.'); el.value = marginsOf(S.doc)[el.dataset.mg]; return; }
+      const m = { ...marginsOf(S.doc), [el.dataset.mg]: v };
+      if (Object.keys(MARGIN_DEFAULT).every((k) => m[k] === MARGIN_DEFAULT[k])) delete S.doc.margins; else S.doc.margins = m;
+      changed();
+    };
+  });
+  $('#mgreset').onclick = () => {
+    delete S.doc.margins;
+    $$('[data-mg]', root).forEach((el) => { el.value = MARGIN_DEFAULT[el.dataset.mg]; });
+    changed(); toast('ใช้ขอบกระดาษตามระเบียบแล้ว');
+  };
+  $$('[data-lay]', root).forEach((b) => {
+    b.onclick = () => { S.layout = b.dataset.lay; $$('[data-lay]', root).forEach((x) => x.setAttribute('aria-pressed', x === b)); applyLayout(); if (S.layout !== 'edit') preview(true); };
+  });
+  $$('[data-zoom]', root).forEach((b) => {
+    b.onclick = () => {
+      const k = +b.dataset.zoom;
+      if (!k) S.zoom = null;
+      else { const cur = S.zoom || Number($('#pv .docx-wrapper')?.style.zoom) || 1; S.zoom = Math.min(2, Math.max(0.3, Math.round((cur + k * 0.1) * 10) / 10)); }
+      const zl = $('#zlabel'); if (zl) zl.textContent = S.zoom ? `${Math.round(S.zoom * 100)}%` : 'พอดี';
+      fitPreview();
+    };
+  });
+  trackSel(root);
+}
 
 // โหมด "ให้ AI เติมช่องที่ขาด": คงรายชื่อเดิมในคณะไว้ (AI เติมเฉพาะชื่อที่ยังว่าง ชื่อคณะ และหน้าที่)
 function fillFromAi(doc, keepGroups) {
@@ -892,6 +1037,7 @@ async function preview(force) {
 function fitPreview() {
   const box = $('#pv'); const w = box?.querySelector('.docx-wrapper'); if (!w || !box.clientWidth) return;
   const page = w.querySelector('section.docx'); if (!page) return;
+  if (S.zoom) { w.style.zoom = String(S.zoom); return; }   // ผู้ใช้ตั้งซูมเอง (ริบบอน มุมมอง)
   w.style.zoom = '1';
   const avail = box.clientWidth - 16; const pw = page.offsetWidth + 32;
   w.style.zoom = avail < pw ? String(Math.max(0.3, avail / pw)) : '1';
