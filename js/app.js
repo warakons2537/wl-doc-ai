@@ -5,10 +5,10 @@ import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim } from './claim.js?v=8';
-import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=8';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim } from './claim.js?v=9';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=9';
 import * as P from './paper.js?v=5';
-import * as CP from './claim-paper.js?v=6';
+import * as CP from './claim-paper.js?v=7';
 import * as NB from './nobreak.js?v=3';
 
 const $ = (s, r = document) => r.querySelector(s);

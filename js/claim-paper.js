@@ -4,9 +4,9 @@
 // วันที่: data-dt="path" · ช่องเลือก: data-set="path=ค่า" · เปิด/ปิด: data-tg="path" · ปุ่มเครื่องมือ (ไม่พิมพ์): .cp-tool[data-cact]
 import { cleanText, toThaiDigits, MONTHS } from './thai.js';
 import {
-  FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, isLinked, fmtNum, bahtText,
+  FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, isLinked, tripDates, fmtNum, bahtText,
   fullDate, shortDate, dateRangeText, num,
-} from './claim.js?v=8';
+} from './claim.js?v=9';
 import { memoBody, PLAIN } from './paper.js?v=5';
 import { markup } from './nobreak.js?v=3';
 
@@ -101,13 +101,13 @@ export function claimPagesHtml(d, { people = [] } = {}) {
 
     // ---- ประมาณการค่าใช้จ่าย
     const rows = estimateRows(d); const total = estimateTotal(d);
-    const inPar = [cleanText(d.purpose), cleanText(d.eventName), dateRangeText((d.trips || []).map((x) => x.date))].filter(Boolean).join(' ');
+    const inPar = [cleanText(d.purpose), cleanText(d.eventName), dateRangeText(tripDates(d))].filter(Boolean).join(' ');
     const EST = [454, 2041, 1077, 850, 1304, 1134, 1077, 1134];
     const rateOf = { teacher: 'rates.teacher', student: 'rates.student', fuel: 'rates.perKm' };
     const tripRows = rows.filter((r) => r.what !== 'extra');
     const cell = (k, kind, amount) => KINDS.map(([kk]) => `<td class="rt">${V(kind === kk && amount ? fmtNum(amount) : '')}</td>`).join('');
     const body = tripRows.map((r, i) => `<tr><td class="c">${V(String(i + 1))}</td><td>${V(r.name)}${r.sub ? `<br>${V(r.sub)}` : ''}</td>
-        <td class="c">${V(r.qty)}${r.qty2 ? `<br>${V(r.qty2)}` : ''}</td><td class="c">${F(rateOf[r.what], d.rates?.[r.what === 'fuel' ? 'perKm' : r.what], '0', 'nodl num')}</td>${cell(0, r.kind, r.amount)}</tr>`).join('')
+        <td class="c">${V(r.qty)}${r.qty2 ? `<br>${V(r.qty2)}` : ''}</td><td class="c">${r.what === 'lodging' ? F(`trips.${d.trips.findIndex((x) => x.id === r.trip)}.stay.rate`, r.price, '0', 'nodl num') : F(rateOf[r.what], d.rates?.[r.what === 'fuel' ? 'perKm' : r.what], '0', 'nodl num')}</td>${cell(0, r.kind, r.amount)}</tr>`).join('')
       + (d.extras || []).map((ex, xi) => {
         const amount = Math.round(num(ex.qty) * num(ex.price) * 100) / 100;
         return `<tr><td class="c">${V(cleanText(ex.name) ? String(tripRows.length + (d.extras || []).slice(0, xi + 1).filter((e) => cleanText(e.name)).length) : '')}</td>

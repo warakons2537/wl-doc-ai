@@ -154,18 +154,38 @@ export function ensureVehicles(doc) {
   return doc;
 }
 
+// ================================================================== ไปแบบค้างคืน (ใบเบิกใบเดียว)
+// tr.stay: { on, endDate, out, back, mealDays ('' = นับให้), type: จ่ายจริง/เหมาจ่าย, rate: บาท/คน/คืน, who: teacher|all }
+const DAY = 86400000;
+const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+export const blankStay = (tr) => ({ endDate: dp(tr.date) ? addDays(tr.date, 1) : '', out: '07.30', back: '16.30', mealDays: '', type: 'จ่ายจริง', rate: '', who: 'teacher' });
+// นับวันเบี้ยเลี้ยงกรณีพักแรม: ๒๔ ชั่วโมง = ๑ วัน เศษเกิน ๑๒ ชั่วโมงนับเพิ่มอีก ๑ วัน
+export const stayMealDays = (dur) => (dur ? dur.days + (dur.hours * 60 + dur.mins > 720 ? 1 : 0) : 0);
+export function stayOf(tr) {                   // null = ไปเช้าเย็นกลับ หรือวันที่ยังไม่ครบ
+  const s = tr?.stay; if (!s?.on || !dp(tr.date) || !dp(s.endDate) || s.endDate <= tr.date) return null;
+  const nights = dayDiff(tr.date, s.endDate);
+  const dur = duration({ departDate: tr.date, departTime: s.out, returnDate: s.endDate, returnTime: s.back });
+  const auto = stayMealDays(dur); const days = cleanText(String(s.mealDays ?? '')) ? num(s.mealDays) : auto;
+  const heads = people(tr.teachers).length + (s.who === 'all' ? people(tr.students).length : 0);
+  const each = Math.round(num(s.rate) * nights * 100) / 100;
+  return { nights, dur, auto, days, heads, each, total: Math.round(each * heads * 100) / 100, endDate: s.endDate };
+}
+// ทุกวันที่เดินทาง (ค้างคืนนับทุกวันจนถึงวันกลับ)
+export const tripDates = (doc) => (doc.trips || []).flatMap((tr) => { const st = stayOf(tr); return st ? Array.from({ length: Math.min(st.nights, 60) + 1 }, (_, i) => addDays(tr.date, i)) : [tr.date]; });
+
 // ================================================================== เชื่อมชุดเบิกกับการเดินทาง (๑ การเดินทาง = ๑ ชุดเบิก)
 // c.linked = true: ครู นักเรียน รถ วันที่ไป สถานที่ อัตรา มาจากการเดินทางเสมอ · false = ผู้ใช้แยกแก้เอง
 // ช่องใน SOFT ตามการเดินทางจนกว่าผู้ใช้จะพิมพ์แก้เอง (c.auto = ค่าที่ระบบใส่ให้ล่าสุด)
 // tr.claimOff = ผู้ใช้ลบชุดเบิกของการเดินทางนี้แล้ว ไม่ต้องสร้างให้อีก
-const HARD = ['departDate', 'toPlaceFull', 'teachers', 'students', 'vehicles', 'perKm', 'teacherRate', 'studentRate'];
-const SOFT = ['date', 'orderDate', 'returnDate', 'mission', 'toPlace', 'forWhom', 'docs'];
+const STAY0 = { departTime: '07.30', returnTime: '16.30', mealDays: 1, lodgingType: '', lodgingDays: '', lodgingAmount: '' };   // ค่าตั้งต้นเมื่อไม่ค้างคืน
+const HARD = ['departDate', 'toPlaceFull', 'teachers', 'students', 'vehicles', 'perKm', 'teacherRate', 'studentRate', 'lodgingEach', 'lodgingWho'];
+const SOFT = ['date', 'orderDate', 'returnDate', 'mission', 'toPlace', 'forWhom', 'docs', ...Object.keys(STAY0)];
 const pick2 = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
 const autoOf = (f) => ({ ...pick2(f, SOFT), reqName: f.requester.name, reqPos: f.requester.position });
 const same = (a, b) => String(a ?? '') === String(b ?? '');
 export const isLinked = (c) => c?.linked === true;
 function pullFromTrip(doc, c, tr) {
-  const f = claimFromTrip(doc, tr); const was = c.auto || {}; const now = autoOf(f);
+  const f = claimFromTrip(doc, tr); const was = { ...STAY0, ...c.auto }; const now = autoOf(f);
   const cars = c.vehicles || [];
   // หมายเหตุ บก ๑๑๑ ที่พิมพ์เอง ติดไปกับรถคันเดิม
   f.vehicles.forEach((v, i) => {
@@ -184,7 +204,7 @@ function pullFromTrip(doc, c, tr) {
 export function linkClaim(doc, c) {           // กดเชื่อม: ใช้ข้อมูลจากการเดินทางแทนค่าเดิม (วันที่เขียนแบบและสถานที่ย่อที่แก้ไว้ คงเดิม)
   const tr = tripOf(doc, c); if (!tr) return;
   const f = autoOf(claimFromTrip(doc, tr));
-  c.auto = { ...pick2(c, SOFT), reqName: c.requester?.name, reqPos: c.requester?.position, date: f.date, toPlace: f.toPlace };
+  c.auto = { ...pick2(c, SOFT), reqName: c.requester?.name, reqPos: c.requester?.position, date: f.date, toPlace: f.toPlace, ...pick2(f, Object.keys(STAY0)) };
   c.linked = true; delete c.oldDiff; pullFromTrip(doc, c, tr);
 }
 export function unlinkClaim(c) { c.linked = false; delete c.auto; delete c.oldDiff; }
@@ -230,24 +250,26 @@ const sameCars = (a, b) => JSON.stringify(a.map((v) => [bare(v.user), nm(v.plate
 export function claimFromTrip(doc, trip, old = {}) {
   const r = doc.rates || {};
   const first = people(trip.teachers)[0] || { name: doc.signer?.name || '', position: (doc.signer?.position || [])[0] || '' };
+  const st = stayOf(trip); const last = st ? st.endDate : trip.date;
   const c = {
     id: old.id || uid(), tripId: trip.id,
-    date: old.date || trip.date || todayISO(),
+    date: old.date || last || todayISO(),
     orderText: old.orderText || 'บันทึกข้อความขออนุมัติใช้เงินฯ', orderDate: doc.date || '',
     requester: { name: first.name, position: first.position },
     departFrom: old.departFrom || 'school', returnTo: old.returnTo || 'school',
-    departDate: trip.date, departTime: old.departTime || '07.30', returnDate: trip.date, returnTime: old.returnTime || '16.30',
+    departDate: trip.date, departTime: old.departTime || (st && cleanText(trip.stay.out)) || '07.30', returnDate: last, returnTime: old.returnTime || (st && cleanText(trip.stay.back)) || '16.30',
     forWhom: people(trip.teachers).length + people(trip.students).length > 1 ? 'group' : 'self',
     mission: [doc.purpose ? cleanText(doc.purpose).replace(/^การ/, '') : '', cleanText(doc.eventName), cleanText(trip.title)].filter(Boolean).join(' '),
     toPlace: old.toPlace || cleanText(trip.venue), toPlaceFull: cleanText(trip.venue),
     vehicles: carsOf(doc, trip).map((v, _, all) => ({ user: v.user || (all.length > 1 ? cleanText(first.name) : ''), plate: v.plate || '', province: v.province || '', km: v.km ?? '' })), perKm: r.perKm ?? 4,
     teachers: (trip.teachers || []).map((x) => ({ name: x.name, position: x.position })),
     students: (trip.students || []).map((x) => ({ name: x.name })),
-    teacherRate: r.teacher ?? 100, studentRate: r.student ?? 50, mealDays: old.mealDays || 1,
-    lodgingType: old.lodgingType || '', lodgingDays: old.lodgingDays || '', lodgingAmount: old.lodgingAmount || '',
+    teacherRate: r.teacher ?? 100, studentRate: r.student ?? 50, mealDays: old.mealDays || (st ? st.days : 1),
+    lodgingType: old.lodgingType || (st?.total ? cleanText(trip.stay.type) : ''), lodgingDays: old.lodgingDays || (st?.total ? st.nights : ''), lodgingAmount: old.lodgingAmount || (st?.total || ''),
+    lodgingEach: st?.each || 0, lodgingWho: trip.stay?.who || 'teacher',
     otherText: old.otherText || '', otherAmount: old.otherAmount || '',
     // หลักฐานที่แนบ: เพิ่ม บก ๑๑๑ ตามจำนวนรถที่เกินคันแรก
-    docs: (num(old.docs) || 3) + Math.max(1, carsOf(doc, trip).length) - (old.id ? Math.max(1, carsOf(doc, old).length) : 1),
+    docs: (num(old.docs) || 3) + Math.max(1, carsOf(doc, trip).length) - (old.id ? Math.max(1, carsOf(doc, old).length) : 1) + (!old.id && st?.total && trip.stay.type !== 'เหมาจ่าย' ? 1 : 0),
     loanNo: old.loanNo || '-', loanDate: old.loanDate || '-', loanName: old.loanName || '-', loanAmount: old.loanAmount || '-',
     notes: [], notesAuto: true, bkNote: '', bkNoteAuto: true,
   };
@@ -265,10 +287,13 @@ export function estimateRows(doc) {
   (doc.trips || []).forEach((tr) => {
     const nT = (tr.teachers || []).filter((x) => cleanText(x.name)).length;
     const nS = (tr.students || []).filter((x) => cleanText(x.name)).length;
-    const lb = cleanText(tr.label); const sd = shortDate(tr.date, false);
+    const st = stayOf(tr); const days = st ? st.days : 1; const q2 = days === 1 ? {} : { qty2: `× ${fmtNum(days)} วัน` };
+    const m2 = st && dp(tr.date).m === dp(st.endDate).m;
+    const lb = cleanText(tr.label); const sd = st ? `${m2 ? dp(tr.date).d : shortDate(tr.date, false)} – ${shortDate(st.endDate, false)}` : shortDate(tr.date, false);
     const tag = `(${[lb, sd].filter(Boolean).join(' ')})`;
-    if (nT) rows.push({ trip: tr.id, what: 'teacher', name: 'ค่าเบี้ยเลี้ยงครู', sub: tag, qty: `${nT} คน`, price: num(r.teacher), amount: nT * num(r.teacher), kind: 'use' });
-    if (nS) rows.push({ trip: tr.id, what: 'student', name: 'ค่าเบี้ยเลี้ยงนักเรียน', sub: tag, qty: `${nS} คน`, price: num(r.student), amount: nS * num(r.student), kind: 'use' });
+    if (nT) rows.push({ trip: tr.id, what: 'teacher', name: 'ค่าเบี้ยเลี้ยงครู', sub: tag, qty: `${nT} คน`, ...q2, price: num(r.teacher), amount: nT * num(r.teacher) * days, kind: 'use' });
+    if (nS) rows.push({ trip: tr.id, what: 'student', name: 'ค่าเบี้ยเลี้ยงนักเรียน', sub: tag, qty: `${nS} คน`, ...q2, price: num(r.student), amount: nS * num(r.student) * days, kind: 'use' });
+    if (st?.total) rows.push({ trip: tr.id, what: 'lodging', name: 'ค่าเช่าที่พัก', sub: tag, qty: `${st.heads} คน`, qty2: `× ${st.nights} คืน`, price: num(tr.stay.rate), amount: st.total, kind: 'use' });
     carsOf(doc, tr).filter((v) => num(v.km)).forEach((v) => rows.push({ trip: tr.id, what: 'fuel', name: `ค่าน้ำมันรถ ${cleanText(v.plate)}`.trim(), sub: sd ? `(${sd})` : '', qty: `${fmtNum(num(v.km))} กม.`, qty2: '(ไป-กลับ)', price: num(r.perKm), amount: Math.round(num(v.km) * num(r.perKm) * 100) / 100, kind: 'use' }));
   });
   (doc.extras || []).filter((x) => cleanText(x.name)).forEach((x) => {
@@ -305,7 +330,7 @@ export function memoAuto(doc) {
   const proj = cleanText(doc.project); const act = cleanText(doc.activity);
   const sy = cleanText(doc.schoolYear); const projY = proj ? `${proj}${sy ? ` ประจำปีการศึกษา ${sy}` : ''}` : '';
   const verb = cleanText(doc.purpose).replace(/^การ/, '');
-  const range = dateRangeText((doc.trips || []).map((x) => x.date));
+  const range = dateRangeText(tripDates(doc));
   const ref = cleanText(doc.refNo) ? `ตามหนังสือ${cleanText(doc.refOrg)} ที่ ${cleanText(doc.refNo)}${doc.refDate ? ` ลงวันที่ ${fullDate(doc.refDate)}` : ''}` : '';
   const subject = `ขออนุมัติใช้เงินเป็นค่าใช้จ่ายใน${cleanText(doc.purpose)}${proj ? ` ในโครงการ${proj}` : ''}${cleanText(doc.schoolYear) ? ` ประจำปีการศึกษา ${cleanText(doc.schoolYear)}` : ''}${cleanText(doc.budgetYear) ? ` ปีงบประมาณ ${cleanText(doc.budgetYear)}` : ''}`;
   const p1 = [
@@ -339,15 +364,19 @@ export function claimCalc(doc, c) {
   const lodging = num(c.lodgingAmount); const other = num(c.otherAmount);
   const total = Math.round((meals + vehicle + lodging + other) * 100) / 100;
   const mealType = [T.length ? `ครู ${T.length} คน ${fmtNum(tr)} บ.` : '', St.length ? `นร. ${St.length} คน ${fmtNum(sr)} บ.` : ''].filter(Boolean).join(' ');
-  // หลักฐานการจ่าย: ค่าที่พัก ค่าใช้จ่ายอื่น อยู่ในแถวผู้ขอเบิก (คนแรก) · ค่าพาหนะอยู่แถวผู้ใช้รถแต่ละคัน
+  // หลักฐานการจ่าย: ค่าใช้จ่ายอื่น (และค่าที่พักที่กรอกเป็นยอดรวม) อยู่ในแถวผู้ขอเบิก (คนแรก) · ค่าพาหนะอยู่แถวผู้ใช้รถแต่ละคัน
+  // ค่าที่พักคิดต่อคนจากการเดินทาง: อยู่แถวของแต่ละคน
+  const each = num(c.lodgingEach); const withSt = c.lodgingWho === 'all';
+  const split = each && Math.abs(each * (T.length + (withSt ? St.length : 0)) - lodging) < 0.01;
   const reqName = nm(c.requester?.name || T[0]?.name);
   let reqIdx = T.findIndex((x) => nm(x.name) === reqName); if (reqIdx < 0) reqIdx = 0;
   const carRow = cars.map((v) => { const i = T.findIndex((x) => nm(x.name) === v.user.name); return i < 0 ? reqIdx : i; });
   const tRows = T.map((x, i) => {
-    const r = { name: nm(x.name), position: nm(x.position), meal: tr * days, lodging: i === reqIdx ? lodging : 0, vehicle: cars.reduce((a, v, j) => a + (carRow[j] === i ? v.amount : 0), 0), other: i === reqIdx ? other : 0 };
+    const r = { name: nm(x.name), position: nm(x.position), meal: tr * days, lodging: split ? each : i === reqIdx ? lodging : 0, vehicle: cars.reduce((a, v, j) => a + (carRow[j] === i ? v.amount : 0), 0), other: i === reqIdx ? other : 0 };
     r.total = r.meal + r.lodging + r.vehicle + r.other; return r;
   });
-  const sRows = St.map((x) => ({ name: nm(x.name), position: 'นักเรียน', meal: sr * days, lodging: 0, vehicle: 0, other: 0, total: sr * days }));
+  const sLodge = split && withSt ? each : 0;
+  const sRows = St.map((x) => ({ name: nm(x.name), position: 'นักเรียน', meal: sr * days, lodging: sLodge, vehicle: 0, other: 0, total: sr * days + sLodge }));
   const sum = (rows, k) => rows.reduce((a, x) => a + x[k], 0);
   const dur = duration(c);
   return { T, St, meals, cars, sameKm, perCar, vehicle, lodging, other, total, mealType, tRows, sRows, sum, dur };
@@ -574,7 +603,7 @@ const EST_COLS = [454, 2041, 1077, 850, 1304, 1134, 1077, 1134];
 function estimatePage(doc, X) {
   const rows = estimateRows(doc); const total = estimateTotal(doc);
   const verb = cleanText(doc.purpose);
-  const range = dateRangeText((doc.trips || []).map((x) => x.date));
+  const range = dateRangeText(tripDates(doc));
   const inPar = [verb, cleanText(doc.eventName), range].filter(Boolean).join(' ');
   const out = [
     P(R('ประมาณการค่าใช้จ่าย', { b: true, sz: 36 }), { jc: 'center', pageBreak: true, after: 120 }),
@@ -966,6 +995,15 @@ export function checkClaim(doc) {
   trips.forEach((tr, i) => {
     const n = tName(tr, i);
     if (!tr.date) E(`${n}: ยังไม่ได้ระบุวันที่`);
+    if (tr.stay?.on && tr.date) {
+      const st = stayOf(tr);
+      if (!st) E(`${n}: เลือกค้างคืนแล้ว แต่วันที่กลับยังไม่ถูกต้อง (ต้องอยู่หลังวันที่ไป)`);
+      else {
+        if (!st.dur) W(`${n}: เวลาไปหรือเวลากลับไม่ถูกต้อง (นับวันเบี้ยเลี้ยงไม่ได้)`);
+        else if (st.days > st.auto) W(`${n}: เบี้ยเลี้ยง ${fmtNum(st.days)} วัน มากกว่าที่นับตามเวลาเดินทาง (${st.auto} วัน)`);
+        if (!st.total) I(`${n}: ค้างคืนแต่ยังไม่ได้ใส่ค่าที่พัก`);
+      }
+    }
     if (!cleanText(tr.venue)) W(`${n}: ยังไม่ได้ระบุสถานที่`);
     if (!carsOf(doc, tr).some((v) => num(v.km))) W(`${n}: ยังไม่ได้ระบุระยะทาง (ไม่มีค่าน้ำมันและ บก ๑๑๑)`);
     else checkCars(n, carsOf(doc, tr), people(tr.teachers), W);

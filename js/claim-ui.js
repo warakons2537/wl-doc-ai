@@ -2,8 +2,8 @@
 import { cleanText } from './thai.js';
 import {
   FUNDS, KINDS, blankTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
-  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked, sortClaims, nextDayTrip,
-} from './claim.js?v=8';
+  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked, sortClaims, nextDayTrip, stayOf, blankStay,
+} from './claim.js?v=9';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $$ = (s, r) => [...r.querySelectorAll(s)];
@@ -102,14 +102,27 @@ function projectCard(d) {
   </div>`;
 }
 
+// ไปแบบค้างคืน: ใบเบิกใบเดียว ค่าน้ำมันไป-กลับรอบเดียว
+function stayFields(tr, i) {
+  const p = `trips.${i}.stay`; const s = tr.stay || {};
+  const chk = CHK(`${p}.on`, s.on, 'ไปแบบค้างคืน (ใบเบิกใบเดียว ค่าน้ำมันไป-กลับรอบเดียว)');
+  if (!s.on) return chk;
+  return `${chk}<div class="group">
+      <div class="grid3">${F('วันที่กลับ', D(`${p}.endDate`, s.endDate))}${F('เวลาออกเดินทาง', I(`${p}.out`, s.out, '07.30'))}${F('เวลากลับถึง', I(`${p}.back`, s.back, '16.30'))}</div>
+      ${F('จำนวนวันเบี้ยเลี้ยง (เว้นว่าง = ระบบนับตามเวลา)', I(`${p}.mealDays`, s.mealDays, 'ระบบนับให้', NUM))}
+      <div class="grid3">${F('ค่าที่พัก บาท/คน/คืน', I(`${p}.rate`, s.rate, 'ไม่เบิกให้เว้นว่าง', NUM))}${F('แบบเบิก', SEL(`${p}.type`, s.type, [['จ่ายจริง', 'จ่ายจริง'], ['เหมาจ่าย', 'เหมาจ่าย']]))}${F('เบิกที่พักให้', SEL(`${p}.who`, s.who, [['teacher', 'ครู'], ['all', 'ครูและนักเรียน']]))}</div>
+      <div class="sum-line" data-info="stay:${i}"></div></div>`;
+}
+
 function tripCard(d) {
   const trips = d.trips || [];
-  return `<div class="card"><h3>การเดินทาง (หนึ่งรายการต่อวัน)</h3>
+  return `<div class="card"><h3>การเดินทาง (หนึ่งรายการต่อวัน หรือต่อการค้างคืนหนึ่งครั้ง)</h3>
     <p class="muted small">ใช้สร้างประมาณการ หน้าแผนที่ และชุดเบิกค่าเดินทาง</p>
     ${F('คำนำหน้าหัวข้อแผนที่', I('mapPrefix', d.mapPrefix))}
     ${trips.map((tr, i) => `<div class="group trip">
       <div class="row between"><b>การเดินทางที่ ${i + 1}</b>${TOOLS('trips', i, trips.length)}</div>
-      ${F('วันที่เดินทาง', D(`trips.${i}.date`, tr.date))}
+      ${F(tr.stay?.on ? 'วันที่ไป' : 'วันที่เดินทาง', D(`trips.${i}.date`, tr.date))}
+      ${stayFields(tr, i)}
       ${F('ชื่อย่อในประมาณการ', I(`trips.${i}.label`, tr.label, 'เช่น คณิตศาสตร์'))}
       ${F('หัวข้อแผนที่/รายการ', I(`trips.${i}.title`, tr.title, 'เช่น รายการการแข่งขันอัจฉริยภาพทางคณิตศาสตร์'))}
       ${F('สถานที่ไป (ชื่อเต็ม)', I(`trips.${i}.venue`, tr.venue, 'เช่น โรงเรียน... อำเภอ... จังหวัด...'))}
@@ -120,7 +133,7 @@ function tripCard(d) {
       ${tr.map?.src ? `<img class="map-thumb" src="${esc(tr.map.src)}" alt="แผนที่ ${i + 1}">` : '<p class="muted small">ยังไม่มีภาพ (ในไฟล์จะเป็นกรอบว่างให้วางภาพเอง)</p>'}
       <div class="row wrap"><label class="btn small"><input type="file" accept="image/*" data-map="${i}" hidden>${tr.map?.src ? 'เปลี่ยนภาพ' : 'เลือกภาพแผนที่'}</label>
         ${tr.map?.src ? BTN(`data-unmap="${i}"`, 'เอาภาพออก') : ''}</div>
-      ${BTN(`data-nextday="${i}"`, '+ ไปอีกวัน (คัดลอกรายการนี้เป็นวันถัดไป)', 'small')}
+      ${tr.stay?.on ? '' : BTN(`data-nextday="${i}"`, '+ ไปอีกวัน (คัดลอกรายการนี้เป็นวันถัดไป)', 'small')}
     </div>`).join('')}
     ${BTN('data-addtrip="1"', '+ เพิ่มการเดินทาง', 'small')}
   </div>`;
@@ -238,7 +251,11 @@ function updateInfo(root, d) {
     set('memo', `<b>เรื่อง</b> ${esc(a.subject)}<br>${a.paras.map((p) => esc(p)).join('<br>')}`);
   }
   set('order', pageOrder(d).map((x) => `<li>${esc(x)}</li>`).join(''));
-  (d.trips || []).forEach((tr, i) => set(`cars:trips.${i}`, carSum(carsOf(d, tr), d.rates?.perKm)));
+  (d.trips || []).forEach((tr, i) => {
+    set(`cars:trips.${i}`, carSum(carsOf(d, tr), d.rates?.perKm));
+    const st = stayOf(tr);
+    set(`stay:${i}`, !st ? 'ใส่วันที่ไปและวันที่กลับ (หลังวันที่ไป)' : `พัก ${st.nights} คืน · ${st.dur ? `รวม ${st.dur.days * 24 + st.dur.hours} ชั่วโมง ` : ''}เบี้ยเลี้ยง <b>${fmtNum(st.days)}</b> วัน · ค่าที่พัก <b>${fmtNum(st.total)}</b> บาท`);
+  });
   $$('[data-caruser]', root).forEach((el) => { if (el === document.activeElement) return; const x = getPath(d, el.dataset.caruser); const v = getPath(d, el.dataset.p.replace(/\.user$/, '')); if (x && v) el.innerHTML = carUserOptions(x, v); });
   (d.claims || []).forEach((c, i) => {
     const nT = (c.teachers || []).map((x) => cleanText(x.name)).filter(Boolean); const nS = (c.students || []).filter((x) => cleanText(x.name)).length;
@@ -291,7 +308,7 @@ function bindClaimEditor(root, H) {
   const d = () => H.doc();
   const redraw = () => { H.changed(); drawClaimEditor(root, H); };
   // ช่องที่เปลี่ยนแล้วต้องวาดตัวแก้ใหม่ (แสดง/ซ่อนส่วน)
-  const STRUCT = /^(parts|memoAuto|fund|claims\.\d+\.(notesAuto|bkNoteAuto))$/;
+  const STRUCT = /^(parts|memoAuto|fund|trips\.\d+\.stay\.on|claims\.\d+\.(notesAuto|bkNoteAuto))$/;
   $$('[data-p]', root).forEach((el) => {
     const ev = el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'date' ? 'change' : 'input';
     el.addEventListener(ev, () => {
@@ -302,6 +319,8 @@ function bindClaimEditor(root, H) {
       if (nm && !v) { const c = doc.claims[+nm[1]]; c.notes = claimNotes(doc, { ...c, notesAuto: true }); }
       const bm = /^claims\.(\d+)\.bkNoteAuto$/.exec(p);
       if (bm && !v) { const c = doc.claims[+bm[1]]; c.bkNote = bkNote(doc, { ...c, bkNoteAuto: true }); }
+      const sm = /^trips\.(\d+)\.stay\.on$/.exec(p);
+      if (sm && v) { const tr = doc.trips[+sm[1]]; tr.stay = { ...blankStay(tr), ...(tr.stay?.endDate ? tr.stay : {}) }; }
       followName(doc, p, v);
       setPath(doc, p, v, !!el.dataset.lines);
       if (STRUCT.test(p)) { redraw(); return; }
