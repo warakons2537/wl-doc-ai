@@ -213,7 +213,7 @@ function shell(view, main, assist = '') {
   return `<div class="shell${assist ? ' has-assist' : ''}">
     <aside class="side">
       <button class="brand" data-go="home"><img src="img/logo-32.png" alt=""><span>WL เอกสาร AI</span></button>
-      <nav class="nav">${NAV.map(([k, t, ic]) => `<button data-go="${k}" class="${view === k ? 'on' : ''}" ${view === k ? 'aria-current="page"' : ''}><i aria-hidden="true">${ic}</i>${t}</button>`).join('')}</nav>
+      <nav class="nav">${NAV.map(([k, t, ic]) => `<button data-go="${k}" class="${view === k ? 'on' : ''}" ${view === k ? 'aria-current="page"' : ''}><i aria-hidden="true">${ic}</i>${t}</button>`).join('')}<a class="nav-out" href="../" title="กลับหน้าทางเข้า Wangluek (Y.N.) Connected"><i aria-hidden="true">↩</i>ทางเข้า WL</a></nav>
       <div class="me"><span class="avatar" aria-hidden="true">${esc((S.ctx?.me?.name || S.me?.full_name || '?').replace(PREFIX, '').slice(0, 1))}</span>
         <span class="me-name">${esc(S.ctx?.me?.name || S.me?.full_name || '')}</span>
         <button class="btn ghost small" id="logout" title="ออกจากระบบ">ออก</button></div>
