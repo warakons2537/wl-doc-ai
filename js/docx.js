@@ -3,7 +3,7 @@
 // ทุกย่อหน้าอ้างสไตล์ของแม่แบบ จึงแก้ต่อใน Word ได้เหมือนเอกสารที่พิมพ์เอง
 // ใช้ได้ทั้งเบราว์เซอร์และ Node: buildDocx(doc, { JSZip, template, output })
 import { cleanText, toThaiDigits, toArabicDigits, memoDate, orderDate, beYear, MONTHS } from './thai.js';
-import { protectText, setNoBreak } from './nobreak.js?v=3';
+import { protectText, setNoBreak } from './nobreak.js?v=4';
 
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 

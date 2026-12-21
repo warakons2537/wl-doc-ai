@@ -3,9 +3,9 @@
 // ช่วง ข เบิกค่าเดินทาง (ต่อการเดินทาง ๑ ครั้ง): แบบ ๘๗๐๘ ส่วนที่ ๑ (๒ หน้า) → บก ๑๑๑ → หลักฐานการจ่ายเงิน ครู → นักเรียน
 // สร้างจากแม่แบบ templates/memo.docx เดิม (สไตล์ ครุฑ เลขหน้า) แล้วแบ่ง section ตามหน้า
 import { cleanText, toThaiDigits, memoDate, MONTHS, todayISO } from './thai.js';
-import { makeText, memoXml, t, esc, textW } from './docx.js?v=8';
+import { makeText, memoXml, t, esc, textW } from './docx.js?v=9';
 import { checkDoc } from './check.js';
-import { setNoBreak } from './nobreak.js?v=3';
+import { setNoBreak } from './nobreak.js?v=4';
 
 // ================================================================== ตัวเลขและวันที่
 const WORD = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
@@ -140,8 +140,28 @@ export function blankTrip(doc) {
   const me = doc.signer?.name ? [{ name: doc.signer.name, position: (doc.signer.position || [])[0] || '' }] : [];
   // รถ: ใช้คันเดิมของการเดินทางก่อนหน้า (ไม่คัดระยะทาง)
   const prev = (doc.trips || [])[(doc.trips || []).length - 1];
-  const vehicles = prev && carsOf(doc, prev).length ? carsOf(doc, prev).map((v) => ({ user: me.some((x) => nm(x.name) === nm(v.user)) ? v.user : '', plate: v.plate, province: v.province, km: '' })) : [blankCar()];
+  const vehicles = prev && carsOf(doc, prev).length ? carsOf(doc, prev).map((v) => ({ user: me.some((x) => nm(x.name) === nm(v.user)) ? v.user : '', plate: v.plate, province: v.province, km: '' })) : [{ ...blankCar(), plate: doc.plate || '', province: doc.plateProvince || '' }];
   return { id: uid(), date: '', label: '', title: '', venue: '', vehicles, teachers: me, students: [], map: null };
+}
+
+// เติมค่าที่ใช้ซ้ำทุกครั้งในชุดเบิกใหม่ จากชุดเบิกล่าสุด (prev) · คืน { from: รายการที่เติม, rem: เงินคงเหลือหลังใช้ครั้งก่อน (ให้ผู้ใช้ยืนยันเอง) }
+export function prefillClaim(doc, prev, ctx, years) {
+  Object.assign(doc, { schoolYear: years.schoolYear, budgetYear: years.budgetYear });
+  const w = /อำเภอ(\S+)\s+จังหวัด(\S+)/.exec(ctx.schoolFull || ''); if (w) { doc.district = w[1]; doc.province = w[2]; }
+  if (!prev) return {};
+  const got = []; const take = (keys, label) => { let n = 0; keys.forEach((k) => { if (cleanText(String(prev[k] ?? ''))) { doc[k] = prev[k]; n++; } }); if (n) got.push(label); };
+  take(['district', 'province', 'affiliation', 'fromPlace'], 'ที่ตั้งและสังกัด');
+  take(['fund', 'fundOther', 'round', 'purpose', 'mapPrefix'], 'ประเภทเงิน');
+  if (prev.rates) { doc.rates = { ...doc.rates, ...prev.rates }; got.push('อัตรา'); }
+  Object.entries(prev.signers || {}).forEach(([k, v]) => { if (cleanText(v?.name)) doc.signers[k] = JSON.parse(JSON.stringify(v)); }); if (prev.signers) got.push('ผู้ลงนาม');
+  const sameYear = String(num(prev.budgetYear)) === years.budgetYear;
+  take(['project', 'activity', ...(sameYear ? ['allocated'] : [])], 'โครงการ');
+  // ทะเบียนรถ: เฉพาะรถที่ผู้ใช้คนนี้เป็นคนใช้
+  const me = bare(ctx.me?.name);
+  const car = (prev.trips || []).flatMap((t) => carsOf(prev, t).filter((v) => cleanText(v.plate) && me && bare(v.user || people(t.teachers)[0]?.name) === me)).pop();
+  if (car) { doc.plate = car.plate; doc.plateProvince = car.province; got.push('ทะเบียนรถ'); }
+  const rem = sameYear && prev.parts !== 'b' && cleanText(String(prev.remainingBefore ?? '')) ? remainingAfter(prev) : undefined;
+  return { from: got.join(' '), rem: rem > 0 ? rem : undefined };
 }
 
 // ================================================================== รถที่ใช้เดินทาง (หลายคันได้)

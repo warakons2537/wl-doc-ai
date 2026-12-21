@@ -1,9 +1,9 @@
 // หน้ากระดาษ A4 ที่พิมพ์ได้ (บันทึกข้อความ/คำสั่ง): วางแต่ละส่วนของหนังสือตามตำแหน่งจริงของแม่แบบ Word
 // ตัวเลขระยะทั้งหมดตรงกับ templates/*.docx (ขอบ เยื้อง แท็บ ลงนาม) ไฟล์ Word ยังสร้างจาก docx.js เหมือนเดิม
 // ข้อความในเนื้อหาเก็บเป็นข้อความธรรมดา + **ตัวหนา** __ขีดเส้นใต้__ (รูปแบบเดียวกับ docx.js)
-import { PAGE_BREAK, isTable, marginsOf } from './docx.js?v=8';
+import { PAGE_BREAK, isTable, marginsOf } from './docx.js?v=9';
 import { cleanText, toThaiDigits, memoDate, orderDate, beYear } from './thai.js';
-import { markup } from './nobreak.js?v=3';
+import { markup } from './nobreak.js?v=4';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const HOLE = /\.{3,}|…+/g;

@@ -2,8 +2,8 @@
 import { cleanText } from './thai.js';
 import {
   FUNDS, KINDS, blankTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
-  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked, sortClaims, nextDayTrip, stayOf, blankStay, roundBaht, ROUNDS, mealDaysPath,
-} from './claim.js?v=11';
+  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked, sortClaims, nextDayTrip, stayOf, blankStay, roundBaht, ROUNDS, mealDaysPath, mealLimit,
+} from './claim.js?v=12';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $$ = (s, r) => [...r.querySelectorAll(s)];
@@ -214,13 +214,49 @@ function claimCard(d) {
   </div>`;
 }
 
+// ---------- การ์ดของตัวช่วยกรอก (wizard.js): ถามเฉพาะช่องที่จำเป็น ช่องที่เหลืออยู่ใน "รายละเอียดเพิ่ม" ----------
+const MORE = (inner) => `<details class="wiz-more"><summary>รายละเอียดเพิ่ม (ไม่บังคับ)</summary>${inner}</details>`;
+const wTrips = (d, f) => (d.trips || []).map((tr, i, all) => `<div class="group trip">${all.length > 1 ? `<div class="row between"><b>รายการที่ ${i + 1}${tr.date ? ` · ${esc(shortDate(tr.date))}` : ''}</b>${f.tools ? TOOLS('trips', i, all.length) : ''}</div>` : ''}${f(tr, i)}</div>`).join('');
+const WIZ = {
+  w1: (d) => `<div class="card">
+    ${F('ต้องการทำเอกสารส่วนไหน', SEL('parts', d.parts || 'all', [['all', 'ทั้งชุด: ขออนุมัติใช้เงิน + ใบเบิก'], ['a', 'เฉพาะขออนุมัติใช้เงิน (ยังไม่ได้ไป)'], ['b', 'เฉพาะใบเบิก (ขออนุมัติไปแล้ว)']]))}
+    ${F('ชื่องาน', T('eventName', d.eventName, 2, 'เช่น “Smart Kids SKT2 Challenge” ปีการศึกษา 2569'))}
+    ${F('ไปทำอะไร', I('purpose', d.purpose, 'เช่น การพานักเรียนเข้าร่วมการแข่งขัน'))}
+    <h4>หนังสือเชิญ/หนังสือต้นเรื่อง</h4>
+    ${F('จากหน่วยงาน (ชื่อเต็ม)', I('refOrg', d.refOrg, 'เช่น สำนักงานเขตพื้นที่การศึกษาประถมศึกษาสุโขทัย เขต 2'))}
+    <div class="grid2">${F('เลขที่หนังสือ', I('refNo', d.refNo, 'เช่น ศธ 04159/ว 4096'))}${F('ลงวันที่', D('refDate', d.refDate))}</div>
+    ${MORE(`${F('ชื่อย่อหน่วยงาน', I('refShort', d.refShort, 'เช่น สพป.สุโขทัย เขต 2'))}${F('รายการที่เข้าร่วม', T('eventItems', d.eventItems, 2))}`)}</div>`,
+  w2: (d) => `<div class="card">
+    ${F('โครงการ', I('project', d.project))}${F('กิจกรรม', I('activity', d.activity))}
+    ${F('ประเภทเงิน', SEL('fund', d.fund, FUNDS.map((f) => [f[0], f[1]])))}${d.fund === 'other' ? F('ระบุชื่อเงิน', I('fundOther', d.fundOther)) : ''}
+    <div class="grid2">${F('งบที่ได้รับจัดสรร (บาท)', I('allocated', d.allocated, '', NUM))}${F('เงินคงเหลือก่อนใช้ครั้งนี้ (บาท)', I('remainingBefore', d.remainingBefore, '', NUM))}</div>
+    ${MORE(`<div class="grid2">${F('ปีการศึกษา', I('schoolYear', d.schoolYear, '', NUM))}${F('ปีงบประมาณ', I('budgetYear', d.budgetYear, '', NUM))}</div>`)}</div>`,
+  w3: (d) => {
+    const one = (tr, i) => {
+      const ci = (d.claims || []).findIndex((c) => c.tripId === tr.id); const c = d.claims?.[ci];
+      return `<div class="grid3">${F(tr.stay?.on ? 'วันที่ไป' : 'วันที่เดินทาง', D(`trips.${i}.date`, tr.date))}${c && !tr.stay?.on ? `${F('ออกเดินทาง', I(`claims.${ci}.departTime`, c.departTime, '07.30', NUM))}${F('กลับถึง', I(`claims.${ci}.returnTime`, c.returnTime, '16.30', NUM))}` : ''}</div>
+        ${stayFields(tr, i)}<div class="sum-line" data-info="when:${i}"></div>
+        ${F('สถานที่ไป (ชื่อเต็ม)', I(`trips.${i}.venue`, tr.venue, 'เช่น โรงเรียน... อำเภอ... จังหวัด...'))}
+        ${MORE(`${F('ชื่อรายการแข่งขัน/กิจกรรมของรายการนี้', I(`trips.${i}.title`, tr.title, 'เช่น รายการการแข่งขันอัจฉริยภาพทางคณิตศาสตร์'))}${F('ชื่อย่อในประมาณการ', I(`trips.${i}.label`, tr.label, 'เช่น คณิตศาสตร์'))}`)}
+        ${tr.stay?.on ? '' : BTN(`data-nextday="${i}"`, '+ ไปอีกวัน (คัดลอกรายการนี้)', 'small')}`;
+    };
+    one.tools = true;
+    return `<div class="card">${wTrips(d, one)}${BTN('data-addtrip="1"', '+ เพิ่มอีกรายการ (คนละที่หรือคนละกลุ่ม)')}</div>`;
+  },
+  w4: (d) => `<div class="card">${wTrips(d, (tr, i) => `<h4>ครู</h4>${personList(`trips.${i}.teachers`, tr.teachers, true, '+ เพิ่มครู')}<h4>นักเรียน</h4>${personList(`trips.${i}.students`, tr.students, false, '+ เพิ่มนักเรียน')}`)}
+    ${MORE(`<div class="grid2">${F('เบี้ยเลี้ยงครู/คน/วัน', I('rates.teacher', d.rates?.teacher, '', NUM))}${F('เบี้ยเลี้ยงนักเรียน/คน/วัน', I('rates.student', d.rates?.student, '', NUM))}</div>`)}</div>`,
+  w5: (d) => `<div class="card">${wTrips(d, (tr, i) => `${carList(d, `trips.${i}`, tr)}
+    ${d.parts === 'b' ? '' : `<h4>ภาพแผนที่ระยะทาง</h4>${tr.map?.src ? `<img class="map-thumb" src="${esc(tr.map.src)}" alt="แผนที่ ${i + 1}">` : '<p class="muted small">แคปหน้าจอ Google Maps ที่เห็นระยะทาง (เพิ่มทีหลังได้)</p>'}
+    <label class="btn small"><input type="file" accept="image/*" data-map="${i}" hidden>${tr.map?.src ? 'เปลี่ยนภาพ' : 'เลือกภาพแผนที่'}</label>`}`)}</div>`,
+};
+
 // only: เลือกแสดงเฉพาะบางการ์ด (หน้าต่างย่อยของหน้าแก้แบบกระดาษ) เช่น ['trips']
 export function drawClaimEditor(root, H, only = root._only) {
   root._only = only;
   const d = syncLinks(H.doc());
   const A = d.parts !== 'b'; const B = d.parts !== 'a';
   if (only) {
-    const card = { project: projectCard, trips: tripCard, extras: extrasCard, signers: signersCard, claims: claimCard };
+    const card = { project: projectCard, trips: tripCard, extras: extrasCard, signers: signersCard, claims: claimCard, ...WIZ };
     root.innerHTML = `${only.map((k) => card[k](d)).join('')}<datalist id="cpeople">${H.people.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
     bindClaimEditor(root, H); updateInfo(root, d);
     return;
@@ -255,6 +291,8 @@ function updateInfo(root, d) {
   (d.trips || []).forEach((tr, i) => {
     set(`cars:trips.${i}`, carSum(d, carsOf(d, tr), d.rates?.perKm));
     const st = stayOf(tr, d);
+    const wc = (d.claims || []).find((c) => c.tripId === tr.id); const lim = wc && tr.date && !tr.stay?.on ? mealLimit(wc) : null;
+    set(`when:${i}`, lim ? `ไปราชการ ${Math.floor(lim.min / 60)} ชั่วโมง${lim.min % 60 ? ` ${lim.min % 60} นาที` : ''} · ตามเกณฑ์เบิกเบี้ยเลี้ยงได้ <b>${lim.days === 0.5 ? 'ครึ่ง' : lim.days}</b> วัน` : '');
     set(`stay:${i}`, !st ? 'ใส่วันที่ไปและวันที่กลับ (หลังวันที่ไป)' : `พัก ${st.nights} คืน · ${st.dur ? `รวม ${st.dur.days * 24 + st.dur.hours} ชั่วโมง ` : ''}เบี้ยเลี้ยง <b>${fmtNum(st.days)}</b> วัน · ค่าที่พัก <b>${fmtNum(st.total)}</b> บาท`);
   });
   $$('[data-caruser]', root).forEach((el) => { if (el === document.activeElement) return; const x = getPath(d, el.dataset.caruser); const v = getPath(d, el.dataset.p.replace(/\.user$/, '')); if (x && v) el.innerHTML = carUserOptions(x, v); });

@@ -1,15 +1,16 @@
 // WL เอกสาร AI — ร่างบันทึกข้อความและคำสั่ง โรงเรียนบ้านวังลึก(ยุวนาฏชนูทิศ)
 import * as db from './db.js?v=2';
-import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=8';
+import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=9';
 import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim, claimAdvice, runAdvice } from './claim.js?v=11';
-import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=11';
-import * as P from './paper.js?v=5';
-import * as CP from './claim-paper.js?v=9';
-import * as NB from './nobreak.js?v=3';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim, claimAdvice, runAdvice, prefillClaim } from './claim.js?v=12';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=12';
+import { openWizard, yearsOf } from './wizard.js?v=1';
+import * as P from './paper.js?v=6';
+import * as CP from './claim-paper.js?v=10';
+import * as NB from './nobreak.js?v=4';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -239,6 +240,30 @@ const QUICK = [
   { t: 'order', label: 'แต่งตั้งคณะกรรมการ', text: 'ร่างคำสั่งแต่งตั้งคณะกรรมการจัดงาน... วันที่... มีฝ่าย...' },
 ];
 
+// ---------- ตัวช่วยกรอก ----------
+const WIZ_KEY = 'wl-wiz-off';
+const wizOff = () => { try { return localStorage.getItem(WIZ_KEY) === '1'; } catch { return false; } };
+const setWizOff = (on) => { try { if (on) localStorage.setItem(WIZ_KEY, '1'); else localStorage.removeItem(WIZ_KEY); } catch { /* เครื่องไม่ให้จำค่า */ } };
+// ชุดเบิกใหม่: เติมค่าที่ใช้ซ้ำจากชุดเบิกล่าสุดของผู้ใช้ (โหลดไม่ได้ก็เปิดแบบเปล่า)
+async function newClaim() {
+  const doc = blankClaim(S.ctx, S.people); let prev = null;
+  try {
+    const row = (S.history || await db.listDocs(S.me.id)).find((r) => kindOf(r) === 'claim');
+    if (row) prev = (await db.getDoc(row.id))?.data || null;
+  } catch (e) { console.warn(e); }
+  return { doc, hint: prefillClaim(doc, prev, S.ctx, yearsOf()) };
+}
+function startWizard() {
+  if (!$('#sheet') || !S.doc) return;
+  if (S.mode === 'read') { S.mode = 'type'; $('#ed2').dataset.mode = 'type'; }
+  openWizard({
+    doc: () => S.doc, ctx: S.ctx, people: S.people, norm, findPerson, guard, sheet: $('#sheet'), hint: S.wizHint, toast, openFill,
+    isOff: wizOff, setOff: setWizOff, changed, pushUndo: () => {}, confirm: (m) => confirm(m),
+    goAi: (type) => leaveEditor(() => { S.type = type; goHome(); $('#brief')?.focus(); }),
+    done: (snap) => { if (JSON.stringify(S.doc) !== snap) { S.undo.push(JSON.parse(snap)); if (S.undo.length > 30) S.undo.shift(); drawPaper(); changed(); } },
+  });
+}
+
 function assistPanel() {
   if (S.type !== 'memo' && S.type !== 'order') S.type = 'memo';
   const ph = S.selForm?.hint || (S.type === 'order'
@@ -287,12 +312,12 @@ function goHome() {
   app.innerHTML = shell('home', main, assistPanel());
   bindTop();
   $$('[data-new]').forEach((b) => {
-    b.onclick = () => {
+    b.onclick = guard(async () => {
       const k = b.dataset.new;
       if (k === 'forms') return goForms();
-      if (k === 'claim') return openDoc(blankClaim(S.ctx, S.people), null);
-      openDoc(blankDoc(k, S.ctx), null);
-    };
+      if (k === 'claim') { const { doc, hint } = await newClaim(); if (S.view !== 'home') return; openDoc(doc, null); S.wizHint = hint; } else openDoc(blankDoc(k, S.ctx), null);
+      if (!wizOff()) startWizard();
+    });
   });
   bindAssist();
   $$('[data-rf]').forEach((b) => { b.onclick = () => { S.rf = b.dataset.rf; $$('[data-rf]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); }); drawRecent(); }; });
@@ -391,7 +416,7 @@ function goForms() {
     const q = e.target.value.trim();
     $$('#forms li').forEach((li) => { li.hidden = q && !li.dataset.name.includes(q); });
   };
-  $$('[data-open]').forEach((b) => { b.onclick = () => openDoc(docFromForm(list.find((f) => f.id === b.dataset.open), S.ctx), null); });
+  $$('[data-open]').forEach((b) => { b.onclick = () => { openDoc(docFromForm(list.find((f) => f.id === b.dataset.open), S.ctx), null); if (!wizOff()) startWizard(); }; });
   $$('[data-ai]').forEach((b) => {
     b.onclick = () => { S.selForm = list.find((f) => f.id === b.dataset.ai); S.type = S.selForm.type; goHome(); $('#brief').focus(); };
   });
@@ -508,7 +533,7 @@ function goSummary() {
 // ------------------------------------------------------------------ ตัวแก้เอกสาร
 function openDoc(doc, id) {
   S.doc = doc; S.docId = id; S.undo = []; S.saveState = id ? 'saved' : ''; S.tab = 'edit'; S.view = 'editor';
-  S.drafted = !!S.justDrafted; S.justDrafted = false; S.range = null; S.rangeEl = null; S.curItem = null;
+  S.wizHint = null; S.drafted = !!S.justDrafted; S.justDrafted = false; S.range = null; S.rangeEl = null; S.curItem = null;
   if (!S.doc.signer) S.doc.signer = { name: '', position: [] };
   if (S.doc.type === 'claim') syncLinks(ensureVehicles(S.doc));      // เอกสารเก่า: ทะเบียนรถช่องเดียว · ชุดเบิกยังไม่เชื่อมกับการเดินทาง
   pushNav('editor', id);
@@ -693,7 +718,7 @@ function claimRibbonHtml(d) {
   const parts = [['all', 'ทั้งชุด'], ['a', 'เฉพาะขออนุมัติใช้เงิน'], ['b', 'เฉพาะเบิกค่าเดินทาง']];
   return `<div class="ribbon" role="toolbar" aria-label="ริบบอนเครื่องมือ">
     <div class="rb-tabs" role="tablist">${CTABS.map(([k, n]) => `<button role="tab" type="button" data-ctab="${k}" aria-selected="${t === k}" class="${t === k ? 'on' : ''}">${n}</button>`).join('')}</div>
-    ${panel('set', g('ข้อมูล', CDLG.map(([k, ic, n, tt]) => b(`data-cdlg="${k}"`, ic, n, tt)).join(''))
+    ${panel('set', g('ช่วยกรอก', b('data-wiz="1"', '🪄', 'ตัวช่วยกรอก', 'ถามทีละเรื่องแล้วกรอกให้')) + g('ข้อมูล', CDLG.map(([k, ic, n, tt]) => b(`data-cdlg="${k}"`, ic, n, tt)).join(''))
       + g('ส่วนที่สร้าง', `<select id="cparts" class="rb-sel" aria-label="ส่วนที่สร้าง">${parts.map(([k, n]) => `<option value="${k}" ${(d.parts || 'all') === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`)
       + (d.parts !== 'b' ? g('บันทึกข้อความ', b(`id="cmemoauto" aria-pressed="${!!d.memoAuto}"`, '✦', 'เขียนให้อัตโนมัติ', 'ให้ระบบเขียนเรื่องและเนื้อหาบันทึกจากข้อมูลโครงการและการเดินทาง')) : '')
       + g('ตรวจ', b('id="rbcheck"', '✓', 'ตรวจชุดเอกสาร', 'ตรวจความครบถ้วนและความสอดคล้องข้ามหน้า'))
@@ -709,6 +734,7 @@ function claimRibbonHtml(d) {
 }
 function bindClaimRibbon(root) {
   $$('.ribbon button', root).forEach((el) => el.addEventListener('mousedown', (e) => e.preventDefault()));
+  $$('[data-wiz]', root).forEach((el) => { el.onclick = startWizard; });
   $$('[data-ctab]', root).forEach((b) => {
     b.onclick = () => {
       S.ctab = b.dataset.ctab;
@@ -1175,7 +1201,7 @@ function ribbonHtml(d) {
   const panel = (k, inner) => `<div class="rb-panel" data-panel="${k}" ${t === k ? '' : 'hidden'}>${inner}</div>`;
   return `<div class="ribbon" role="toolbar" aria-label="ริบบอนเครื่องมือ">
     <div class="rb-tabs" role="tablist">${RTABS.map(([k, n]) => `<button role="tab" type="button" data-rtab="${k}" aria-selected="${t === k}" class="${t === k ? 'on' : ''}">${n}</button>`).join('')}</div>
-    ${panel('gov', g('หัวหนังสือ', b('id="rbgaruda"', '🦅', 'ครุฑ', 'แสดง/ไม่แสดงตราครุฑ') + (isMemo ? b('id="rbsalute"', '✉', 'เรียน', 'คำขึ้นต้นและผู้รับ') : '') + b('id="rbno"', '#', 'เลขที่หนังสือ', 'รหัสส่วนราชการและเลขที่หนังสือ'))
+    ${panel('gov', g('ช่วยกรอก', b('data-wiz="1"', '🪄', 'ตัวช่วยกรอก', 'ถามทีละเรื่องแล้วกรอกให้')) + g('หัวหนังสือ', b('id="rbgaruda"', '🦅', 'ครุฑ', 'แสดง/ไม่แสดงตราครุฑ') + (isMemo ? b('id="rbsalute"', '✉', 'เรียน', 'คำขึ้นต้นและผู้รับ') : '') + b('id="rbno"', '#', 'เลขที่หนังสือ', 'รหัสส่วนราชการและเลขที่หนังสือ'))
       + g('ช่องรอกรอก', b('data-hole="-1"', '‹', 'ก่อนหน้า', 'ไปช่องรอกรอกก่อนหน้า') + b('data-hole="1"', '›', 'ถัดไป', 'ไปช่องรอกรอกถัดไป'))
       + g('ตัวเลข', b(`id="thdig" aria-pressed="${d.thaiDigits !== false}"`, '๑', 'เลขไทย', 'ใช้เลขไทยทั้งฉบับ'))
       + g('ตรวจ', b('id="rbcheck"', '✓', 'ตรวจ', 'ตรวจรูปแบบตามระเบียบ') + b('id="fixall"', '✦', 'แก้ทั้งหมด', 'แก้จุดที่ระบบแก้ให้ได้ทั้งหมด'))
@@ -1199,6 +1225,7 @@ function ribbonHtml(d) {
 }
 function bindRibbon(root) {
   $$('.ribbon button', root).forEach((el) => el.addEventListener('mousedown', (e) => e.preventDefault()));
+  $$('[data-wiz]', root).forEach((el) => { el.onclick = startWizard; });
   $$('[data-rtab]', root).forEach((b) => {
     b.onclick = () => {
       S.rtab = b.dataset.rtab;

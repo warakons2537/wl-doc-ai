@@ -587,3 +587,23 @@ mark.hole { background: #fde7b0; color: inherit; border-radius: 3px; }
 .cp-adv .adv > span { flex: 1 1 60%; }
 .ed2[data-mode="read"] .cp-adv { display: none !important; }
 .advsum { width: 100%; text-align: left; margin-top: 6px; color: #7a4a00; background: #fff6e5; border: 1px solid #f0cf94; border-radius: 8px; padding: 8px 10px; font: inherit; cursor: pointer; }
+/* ตัวช่วยกรอก */
+.sheet.wiz { width: min(680px, 100%); padding-top: 0; padding-bottom: 0; outline: none; }
+.wiz-h { position: sticky; top: 0; z-index: 3; background: #fff; padding: 12px 0 6px; border-bottom: 1px solid var(--line); }
+.wiz-h h3 { margin: 4px 0 0; }
+.wiz-p { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 16px; }
+.wiz-p i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); } .wiz-p i.on { background: var(--navy-2); }
+.wiz .card { border: 0 !important; padding: 0; margin: 4px 0 0; }
+.wiz-tip { background: #fff8e1; border: 1px solid #f0dc9b; border-radius: 10px; padding: 6px 12px; margin-top: 8px; font-size: 17px; line-height: 1.4; }
+.wiz-miss { color: var(--red); margin: 8px 0 0; font-size: 18px; } .wiz-miss:empty { display: none; }
+.wiz-b { position: sticky; bottom: 0; z-index: 3; background: #fff; border-top: 1px solid var(--line); margin-top: 10px; padding-bottom: env(safe-area-inset-bottom); }
+.wiz-f { display: flex; gap: 8px; padding: 10px 0; }
+.wiz [hidden] { display: none !important; }
+.wiz-f .btn { min-height: 46px; } .wiz-f #wznext { margin-left: auto; }
+.wiz-off { display: block; padding: 2px 0 14px; color: var(--muted); }
+.wiz-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 10px; } .wiz-pick .btn { text-align: left; justify-content: flex-start; min-height: 48px; }
+.wiz .field .chips { margin-top: 4px; }
+.wiz-range { display: flex; align-items: center; gap: 6px; } .wiz-range input { min-width: 0; flex: 1; }
+.wiz-more { margin-top: 8px; } .wiz-more summary { cursor: pointer; color: var(--navy-2); font-size: 17px; }
+.wiz-mem { margin: 4px 0; padding-left: 28px; } .wiz-mem small { color: var(--muted); }
+.wiz mark { background: #fde7b0; border-radius: 4px; padding: 0 2px; }
