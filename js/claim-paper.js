@@ -4,9 +4,9 @@
 // วันที่: data-dt="path" · ช่องเลือก: data-set="path=ค่า" · เปิด/ปิด: data-tg="path" · ปุ่มเครื่องมือ (ไม่พิมพ์): .cp-tool[data-cact]
 import { cleanText, toThaiDigits, MONTHS } from './thai.js';
 import {
-  FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, isLinked, tripDates, roundBaht, fmtNum, bahtText,
+  FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, isLinked, tripDates, roundBaht, claimAdvice, mealDaysPath, fmtNum, bahtText,
   fullDate, shortDate, dateRangeText, num,
-} from './claim.js?v=10';
+} from './claim.js?v=11';
 import { memoBody, PLAIN } from './paper.js?v=5';
 import { markup } from './nobreak.js?v=3';
 
@@ -33,6 +33,9 @@ export function claimPagesHtml(d, { people = [] } = {}) {
   const BOX = (on) => `<span class="ck ro">${on ? '☑' : '☐'}</span>`;
   const RB = (on, path, v, round = false) => `<span class="ck" data-set="${path}=${v}" data-c role="button" tabindex="0" aria-pressed="${on}">${on ? '☑' : round ? '○' : '☐'}</span>`;
   const TOOL = (act, label) => `<button type="button" class="cp-tool" data-cact="${act}" contenteditable="false">${esc(label)}</button>`;
+  // จุดที่ควรเปลี่ยน (ไม่พิมพ์) · กรอบว่างมีไว้ให้หน้าเว็บคัดค่าที่เปลี่ยนเข้าได้
+  const advice = claimAdvice(d);
+  const ADV = (ci, spot) => `<div class="cp-adv" data-c contenteditable="false">${advice.filter((x) => x.spot === spot && x.ci.includes(ci)).map((x) => `<div class="adv"><span>⚠ ${esc(x.msg)}</span>${x.act ? TOOL(`adv:${esc(x.key)}`, 'แก้ให้') : ''}${TOOL(`advok:${esc(x.key)}`, 'คงไว้')}</div>`).join('')}</div>`;
   const ln = (inner, cls = '', style = '') => `<div class="ln ${cls}"${style ? ` style="${style}"` : ''}>${inner}</div>`;
   const dots = (n = 1) => [...Array(n)].map(() => '<div class="ln dots"></div>').join('');
   const dash = (v) => (v ? fmtNum(v) : '-');
@@ -148,6 +151,7 @@ export function claimPagesHtml(d, { people = [] } = {}) {
     // ชุดเบิกที่เชื่อมกับการเดินทาง: ช่องที่มาจากการเดินทางแก้แล้วเก็บที่การเดินทาง (เปลี่ยนทั้งชุด)
     const ti = isLinked(c) ? (d.trips || []).findIndex((x) => x.id === c.tripId) : -1; const lk = ti >= 0;
     const src = lk ? `trips.${ti}` : p; const perKmPath = lk ? 'rates.perKm' : `${p}.perKm`; const dlg = lk ? 'dlg:trips' : 'dlg:claims';
+    const mealPath = mealDaysPath(d, ci);
     const k = claimCalc(d, c);
     const dd = shortDate(c.departDate) || '?';
     const schoolShort = school.replace(/^โรงเรียน/, '');
@@ -174,10 +178,10 @@ export function claimPagesHtml(d, { people = [] } = {}) {
       ${ln(`และกลับถึง ${RB(c.returnTo === 'home', `${p}.returnTo`, 'home', true)} บ้านพัก <span class="sp2"></span>${RB(c.returnTo !== 'home', `${p}.returnTo`, 'school')} โรงเรียน <span class="sp2"></span>วันที่ ${DT(`${p}.returnDate`, c.returnDate)} เวลา ${F(`${p}.returnTime`, c.returnTime, '16.30', 'num')} น.`)}
       ${ln(`รวมเวลาไปราชการครั้งนี้ ${VD(dur ? (dur.days ? String(dur.days) : '-') : '')} วัน ${VD(dur ? String(dur.hours) : '')} ชั่วโมง`)}
       ${ln(`ข้าพเจ้าขอเบิกค่าใช้จ่ายในการเดินทางไปราชการสำหรับ ${RB(c.forWhom !== 'group', `${p}.forWhom`, 'self', true)} ข้าพเจ้า <span class="sp2"></span>${RB(c.forWhom === 'group', `${p}.forWhom`, 'group')} คณะเดินทาง ดังนี้`, 'ind25')}
-      ${ln(`ค่าเบี้ยเลี้ยงเดินทางประเภท ${VD(k.mealType || '-')} จำนวน ${F(`${p}.mealDays`, c.mealDays, '-', 'num')} วัน รวม ${VD(dash(k.meals))} บาท`)}
-      ${ln(`ค่าเช่าที่พักประเภท ${F(`${p}.lodgingType`, c.lodgingType, '-')} จำนวน ${F(`${p}.lodgingDays`, c.lodgingDays, '-', 'num')} วัน รวม ${F(`${p}.lodgingAmount`, c.lodgingAmount, '-', 'num')} บาท`)}
+      ${ln(`ค่าเบี้ยเลี้ยงเดินทางประเภท ${VD(k.mealType || '-')} จำนวน ${F(mealPath, c.mealDays, '-', 'num')} วัน รวม ${VD(dash(k.meals))} บาท`)}${ADV(ci, 'meal')}
+      ${ln(`ค่าเช่าที่พักประเภท ${F(`${p}.lodgingType`, c.lodgingType, '-')} จำนวน ${F(`${p}.lodgingDays`, c.lodgingDays, '-', 'num')} วัน รวม ${F(`${p}.lodgingAmount`, c.lodgingAmount, '-', 'num')} บาท`)}${ADV(ci, 'lodging')}
       ${ln(`ค่าพาหนะ จาก ${VD(school)} ถึง ${F(`${p}.toPlace`, c.toPlace, 'สถานที่')}`)}
-      ${ln(`ระยะทางไป-กลับ ${(c.vehicles || []).length === 1 ? F(`${src}.vehicles.0.km`, c.vehicles[0].km, '0', 'num') : VD(k.cars.length && k.sameKm ? fmtNum(k.cars[0].km) : '-')} กิโลเมตร จำนวน ${VD(String(k.cars.length || '-'))} คัน คันละ ${VD(dash(k.perCar))} บาท รวม ${VD(dash(k.vehicle))} บาท ${TOOL(dlg, 'แก้รถที่ใช้')}`)}
+      ${ln(`ระยะทางไป-กลับ ${(c.vehicles || []).length === 1 ? F(`${src}.vehicles.0.km`, c.vehicles[0].km, '0', 'num') : VD(k.cars.length && k.sameKm ? fmtNum(k.cars[0].km) : '-')} กิโลเมตร จำนวน ${VD(String(k.cars.length || '-'))} คัน คันละ ${VD(dash(k.perCar))} บาท รวม ${VD(dash(k.vehicle))} บาท ${TOOL(dlg, 'แก้รถที่ใช้')}`)}${ADV(ci, 'fuel')}
       ${ln(`ค่าใช้จ่ายอื่น ${F(`${p}.otherText`, c.otherText, '-')} รวม ${F(`${p}.otherAmount`, c.otherAmount, '-', 'num')} บาท`)}
       ${ln(`รวมทั้งสิ้น ${VD(fmtNum(k.total))} บาท`, '', `margin-left:${cm(6100)}`)}
       ${ln(`จำนวนเงิน (ตัวอักษร) ${VD(`(${bahtText(k.total)})`)}`)}

@@ -5,10 +5,10 @@ import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim } from './claim.js?v=10';
-import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=10';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim, claimAdvice, runAdvice } from './claim.js?v=11';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=11';
 import * as P from './paper.js?v=5';
-import * as CP from './claim-paper.js?v=8';
+import * as CP from './claim-paper.js?v=9';
 import * as NB from './nobreak.js?v=3';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -640,6 +640,12 @@ function redrawKeepFocus() {
   const n = $(`#paper [data-p="${CSS.escape(path)}"]`); if (!n) return;
   if (n.isContentEditable) P.setCaret(n, off < 0 ? n.textContent.length : Math.min(off, n.textContent.length)); else n.focus();
 }
+// แก้หรือคงไว้ ตามคำเตือนจุดที่ควรเปลี่ยน
+function doAdvice(key, keep) {
+  pushUndo();
+  if (!runAdvice(S.doc, key, keep)) { S.undo.pop(); return; }
+  syncLinks(S.doc); drawPaper(); changed(); toast(keep ? 'คงค่าเดิมไว้ จะไม่เตือนจุดนี้อีก' : 'แก้ให้แล้ว กด "ย้อนกลับ" ได้ถ้าไม่ต้องการ');
+}
 function claimStats() {
   const n = $$('#paper .a4').length;
   const sp = $('#sbpage'); if (sp) sp.textContent = `${n} หน้า`;
@@ -666,7 +672,9 @@ function updateClaimSide() {
   const parts = [];
   if (d.parts !== 'b') { const rem = remainingAfter(d); parts.push(`ประมาณการ <b>${esc(fmtNum(estimateTotal(d)))}</b> บาท · คงเหลือหลังใช้ <b class="${rem < 0 ? 'bad' : ''}">${esc(fmtNum(rem))}</b> บาท`); }
   if (d.parts !== 'a') (d.claims || []).forEach((c) => parts.push(`ชุดเบิก ${esc(shortDate(c.departDate) || '?')}: <b>${esc(fmtNum(claimCalc(d, c).total))}</b> บาท`));
-  box.innerHTML = parts.join('<br>') || 'ยังไม่มีข้อมูล';
+  const adv = claimAdvice(d).length;
+  box.innerHTML = (parts.join('<br>') || 'ยังไม่มีข้อมูล') + (adv ? `<button type="button" class="advsum" id="advsum">⚠ มี ${adv} จุดที่ควรเปลี่ยน แตะเพื่อดู</button>` : '');
+  if (adv) $('#advsum').onclick = () => { const x = S.mode !== 'read' && $('#paper .adv'); if (x) x.scrollIntoView({ block: 'center', behavior: 'smooth' }); else openCheck(); };
   const pages = $$('#paper [data-page]');
   const toc = $('#cstoc');
   if (toc) {
@@ -751,6 +759,7 @@ function bindClaimPaper(paper) {
     else if (a === 'rmextra') { const e = d.extras[+x]; if (cleanText(e?.name) && !confirm('ลบรายการนี้?')) return true; pushUndo(); d.extras.splice(+x, 1); drawPaper(); changed(); }
     else if (a === 'map') { fileIn.dataset.trip = x; fileIn.click(); }
     else if (a === 'unmap') { if (!confirm('เอาภาพแผนที่ออก?')) return true; pushUndo(); d.trips[+x].map = null; drawPaper(); changed(); }
+    else if (a === 'adv' || a === 'advok') doAdvice(x, a === 'advok');
     else if (a === 'link') { pushUndo(); linkClaim(d, d.claims[+x]); drawPaper(); changed(); toast('อัปเดตใบเบิกจากการเดินทางแล้ว'); }
     else if (a === 'notesauto') { pushUndo(); d.claims[+x].notesAuto = true; drawPaper(); changed(); }
     else if (a === 'addnote') {
@@ -1629,8 +1638,8 @@ function fitPreview() {
 async function download() {
   await saveNow();
   let issues = [];
-  try { issues = rulesOf(S.doc).filter((x) => x.level === 'error'); } catch (e) { console.error(e); }
-  if (issues.length && !confirm(`ยังมีจุดที่ต้องแก้:\n- ${issues.map((x) => x.msg).join('\n- ')}\n\nดาวน์โหลดไปก่อนหรือไม่?`)) return;
+  try { issues = rulesOf(S.doc).filter((x) => x.level === 'error' || x.advice); } catch (e) { console.error(e); }
+  if (issues.length && !confirm(`ยังมีจุดที่ต้องแก้หรือควรตรวจ:\n- ${issues.map((x) => x.msg).join('\n- ')}\n\nดาวน์โหลดไปก่อนหรือไม่?`)) return;
   const blob = await makeBlob();
   const name = (S.doc.type === 'claim' ? claimTitle(S.doc) : `${TYPE_NAME[S.doc.type]} ${cleanText(S.doc.subject) || 'ไม่มีเรื่อง'}`).replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80).trim();
   // iPhone/iPad (โดยเฉพาะเมื่อเปิดจากไอคอนหน้าจอโฮม): ใช้เมนูแชร์เพื่อบันทึกลงแอปไฟล์หรือส่งต่อ
@@ -1665,7 +1674,7 @@ function openCheck(aiIssues = null) {
   const isClaim = S.doc.type === 'claim';
   const rules = rulesOf(S.doc);
   const icon = { error: '●', warn: '▲', info: 'i' };
-  const ruleHtml = rules.length ? rules.map((x, i) => `<li class="${x.level}"><span class="ic">${icon[x.level]}</span><span class="msg">${esc(x.msg)}</span>${x.fix ? `<button class="btn small" data-fix="${i}">แก้ให้</button>` : ''}</li>`).join('')
+  const ruleHtml = rules.length ? rules.map((x, i) => `<li class="${x.level}"><span class="ic">${icon[x.level]}</span><span class="msg">${esc(x.msg)}</span>${x.fix ? `<button class="btn small" data-fix="${i}">แก้ให้</button>` : ''}${x.act ? `<button class="btn small" data-adv="${esc(x.advice)}">แก้ให้</button>` : ''}${x.advice ? `<button class="btn small ghost" data-advok="${esc(x.advice)}">คงไว้</button>` : ''}</li>`).join('')
     : '<li class="ok"><span class="ic">✓</span><span class="msg">รูปแบบครบตามที่ตรวจได้</span></li>';
   const aiHtml = aiIssues === null ? '' : aiIssues.length
     ? aiIssues.map((x, i) => `<li class="warn"><span class="ic">✎</span><span class="msg"><b>${esc(x.find)}</b>${x.replace !== x.find ? ` → <b>${esc(x.replace)}</b>` : ''}<br><small>${esc(x.reason)}</small></span>${x.replace !== x.find ? `<button class="btn small" data-aifix="${i}">แก้ให้</button>` : ''}</li>`).join('')
@@ -1684,6 +1693,7 @@ function openCheck(aiIssues = null) {
   $('#sclose').onclick = close; $('#sbg').onclick = close;
   $('.sheet').focus();
   $$('[data-fix]').forEach((b) => { b.onclick = () => { pushUndo(); rules[+b.dataset.fix].fix(S.doc); drawEditor(); changed(); openCheck(aiIssues); }; });
+  $$('.issues [data-adv], .issues [data-advok]').forEach((b) => { b.onclick = () => { const keep = 'advok' in b.dataset; doAdvice(keep ? b.dataset.advok : b.dataset.adv, keep); openCheck(aiIssues); }; });
   $$('[data-aifix]').forEach((b) => {
     b.onclick = () => {
       const x = aiIssues[+b.dataset.aifix]; pushUndo();

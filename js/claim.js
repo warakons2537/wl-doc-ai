@@ -209,6 +209,12 @@ function pullFromTrip(doc, c, tr) {
   if (!nameAuto && posAuto) now.reqPos = c.requester.position;
   c.auto = now;
 }
+// จำนวนวันเบี้ยเลี้ยงของชุดเบิกที่เชื่อมอยู่ เก็บที่การเดินทาง ประมาณการจึงเปลี่ยนตาม
+export function mealDaysPath(doc, ci) {
+  const c = doc.claims[ci]; const ti = isLinked(c) ? (doc.trips || []).findIndex((x) => x.id === c.tripId) : -1;
+  if (ti < 0 || !same(c.mealDays, c.auto?.mealDays ?? 1)) return `claims.${ci}.mealDays`;
+  return doc.trips[ti].stay?.on ? `trips.${ti}.stay.mealDays` : `trips.${ti}.mealDays`;
+}
 export function linkClaim(doc, c) {           // กดเชื่อม: ใช้ข้อมูลจากการเดินทางแทนค่าเดิม (วันที่เขียนแบบและสถานที่ย่อที่แก้ไว้ คงเดิม)
   const tr = tripOf(doc, c); if (!tr) return;
   const f = autoOf(claimFromTrip(doc, tr));
@@ -272,7 +278,7 @@ export function claimFromTrip(doc, trip, old = {}) {
     vehicles: carsOf(doc, trip).map((v, _, all) => ({ user: v.user || (all.length > 1 ? cleanText(first.name) : ''), plate: v.plate || '', province: v.province || '', km: v.km ?? '' })), perKm: r.perKm ?? 4,
     teachers: (trip.teachers || []).map((x) => ({ name: x.name, position: x.position })),
     students: (trip.students || []).map((x) => ({ name: x.name })),
-    teacherRate: r.teacher ?? 100, studentRate: r.student ?? 50, mealDays: old.mealDays || (st ? st.days : 1),
+    teacherRate: r.teacher ?? 100, studentRate: r.student ?? 50, mealDays: old.mealDays || (st ? st.days : cleanText(String(trip.mealDays ?? '')) ? num(trip.mealDays) : 1),       // trip.mealDays = จำนวนวันที่แก้เองกรณีไม่ค้างคืน
     lodgingType: old.lodgingType || (st?.total ? cleanText(trip.stay.type) : ''), lodgingDays: old.lodgingDays || (st?.total ? st.nights : ''), lodgingAmount: old.lodgingAmount || (st?.total || ''),
     lodgingEach: st?.each || 0, lodgingWho: trip.stay?.who || 'teacher',
     otherText: old.otherText || '', otherAmount: old.otherAmount || '',
@@ -295,12 +301,12 @@ export function estimateRows(doc) {
   (doc.trips || []).forEach((tr) => {
     const nT = (tr.teachers || []).filter((x) => cleanText(x.name)).length;
     const nS = (tr.students || []).filter((x) => cleanText(x.name)).length;
-    const st = stayOf(tr, doc); const days = st ? st.days : 1; const q2 = days === 1 ? {} : { qty2: `× ${fmtNum(days)} วัน` };
+    const st = stayOf(tr, doc); const days = st ? st.days : cleanText(String(tr.mealDays ?? '')) ? num(tr.mealDays) : 1; const q2 = days === 1 ? {} : { qty2: `× ${fmtNum(days)} วัน` };
     const m2 = st && dp(tr.date).m === dp(st.endDate).m;
     const lb = cleanText(tr.label); const sd = st ? `${m2 ? dp(tr.date).d : shortDate(tr.date, false)} – ${shortDate(st.endDate, false)}` : shortDate(tr.date, false);
     const tag = `(${[lb, sd].filter(Boolean).join(' ')})`;
-    if (nT) rows.push({ trip: tr.id, what: 'teacher', name: 'ค่าเบี้ยเลี้ยงครู', sub: tag, qty: `${nT} คน`, ...q2, price: num(r.teacher), amount: nT * roundBaht(doc, num(r.teacher) * days), kind: 'use' });
-    if (nS) rows.push({ trip: tr.id, what: 'student', name: 'ค่าเบี้ยเลี้ยงนักเรียน', sub: tag, qty: `${nS} คน`, ...q2, price: num(r.student), amount: nS * roundBaht(doc, num(r.student) * days), kind: 'use' });
+    if (nT && days) rows.push({ trip: tr.id, what: 'teacher', name: 'ค่าเบี้ยเลี้ยงครู', sub: tag, qty: `${nT} คน`, ...q2, price: num(r.teacher), amount: nT * roundBaht(doc, num(r.teacher) * days), kind: 'use' });
+    if (nS && days) rows.push({ trip: tr.id, what: 'student', name: 'ค่าเบี้ยเลี้ยงนักเรียน', sub: tag, qty: `${nS} คน`, ...q2, price: num(r.student), amount: nS * roundBaht(doc, num(r.student) * days), kind: 'use' });
     if (st?.total) rows.push({ trip: tr.id, what: 'lodging', name: 'ค่าเช่าที่พัก', sub: tag, qty: `${st.heads} คน`, qty2: `× ${st.nights} คืน`, price: num(tr.stay.rate), amount: st.total, kind: 'use' });
     carsOf(doc, tr).filter((v) => num(v.km)).forEach((v) => rows.push({ trip: tr.id, what: 'fuel', name: `ค่าน้ำมันรถ ${cleanText(v.plate)}`.trim(), sub: sd ? `(${sd})` : '', qty: `${fmtNum(num(v.km))} กม.`, qty2: '(ไป-กลับ)', price: num(r.perKm), amount: roundBaht(doc, num(v.km) * num(r.perKm)), kind: 'use' }));
   });
@@ -951,6 +957,72 @@ function editDist(a, b) {
 }
 const sameSet = (a, b) => { const x = a.map(bare).sort().join('|'); const y = b.map(bare).sort().join('|'); return x === y; };
 
+// ================================================================== จุดที่ควรเปลี่ยน (เกณฑ์เบิกค่าใช้จ่ายเดินทางไปราชการ)
+// จำนวนวันเบี้ยเลี้ยงที่เบิกได้ตามเวลา · ไม่พักแรม: เกิน ๑๒ ชม. = ๑ วัน เกิน ๖ ชม. = ครึ่งวัน · พักแรม: ๒๔ ชม. = ๑ วัน เศษเกิน ๑๒ ชม. = อีก ๑ วัน
+export function mealLimit(c) {
+  const dur = duration(c); if (!dur) return null;
+  const min = (dur.days * 24 + dur.hours) * 60 + dur.mins; const stay = c.returnDate > c.departDate;
+  return { stay, min, days: stay ? stayMealDays(dur) : min > 720 ? 1 : min > 360 ? 0.5 : 0 };
+}
+export const LIMITS = { meal: 240, mealHigh: 270, perKm: 4, actual: 1500, actualHigh: 2200, flat: 800, flatHigh: 1200 };
+const isHigh = (list) => people(list).some((x) => /เชี่ยวชาญ|ทรงคุณวุฒิ/.test(x.position || ''));
+const daysText = (d) => (d === 0.5 ? 'ครึ่งวัน (0.5)' : `${fmtNum(d)} วัน`);
+const hoursText = (m) => `${Math.floor(m / 60)} ชั่วโมง${m % 60 ? ` ${m % 60} นาที` : ''}`;
+// คืน [{ key, ci: ชุดเบิกที่เกี่ยว, spot: meal|lodging|fuel, msg, act?(doc) }] · key มีค่าอยู่ด้วย ค่าเปลี่ยนแล้วเตือนใหม่ · doc.adviceOk = จุดที่ผู้ใช้กดคงไว้
+export function claimAdvice(doc) {
+  const out = []; const ok = doc.adviceOk || []; const L = LIMITS;
+  const add = (key, ci, spot, msg, act) => {
+    if (ok.includes(key)) return;
+    const o = out.find((x) => x.key === key); if (o) { o.ci.push(...ci); return; }
+    out.push({ key, ci: [...ci], spot, msg: toThaiDigits(msg), act });
+  };
+  const trips = doc.trips || []; const claims = doc.parts === 'a' ? [] : doc.claims || [];
+  const at = (iso) => (iso ? ` (${shortDate(iso)})` : '');
+  const ciOf = (tr) => claims.flatMap((c, i) => (c.tripId === tr.id ? [i] : []));
+  claims.forEach((c, i) => {
+    const n = `ชุดเบิก ${i + 1}${at(c.departDate)}`; const lim = mealLimit(c); const d = num(c.mealDays);
+    if (lim && d !== lim.days && (num(c.teacherRate) || num(c.studentRate))) {
+      const why = lim.stay ? 'พักแรมนับ 24 ชั่วโมงเป็น 1 วัน เศษต้องเกิน 12 ชั่วโมงจึงนับเพิ่ม' : 'ไม่พักแรม เกิน 6 ชั่วโมงได้ครึ่งวัน เกิน 12 ชั่วโมงได้ 1 วัน';
+      add(`meal-${c.id}-${lim.min}-${d}`, [i], 'meal', `${n}: ไปราชการ ${hoursText(lim.min)} เบิกเบี้ยเลี้ยงได้ ${lim.days ? daysText(lim.days) : '0 วัน'} แต่ใส่ไว้ ${daysText(d)} ${d > lim.days ? '(เกินที่เบิกได้)' : '(เบิกได้มากกว่านี้)'} · ${why}`, (x) => {
+        const cl = x.claims[i]; const tr = isLinked(cl) && tripOf(x, cl);
+        if (tr) { if (tr.stay?.on) tr.stay.mealDays = String(lim.days); else tr.mealDays = String(lim.days); }
+        cl.mealDays = lim.days;
+      });
+    }
+  });
+  // อัตรา: ชุดเบิกที่เชื่อมอยู่ใช้อัตรากลาง จึงเตือนครั้งเดียว
+  const rate = (field, src, spot, bad, msg, val) => {
+    const linked = claims.flatMap((c, i) => (isLinked(c) ? [i] : []));
+    if (bad(num(doc.rates?.[src]), trips.flatMap((t) => t.teachers || []))) add(`${src}-${num(doc.rates[src])}`, linked, spot, msg(num(doc.rates[src])), (x) => { x.rates[src] = val; });
+    claims.forEach((c, i) => { if (!isLinked(c) && bad(num(c[field]), c.teachers)) add(`${src}-${c.id}-${num(c[field])}`, [i], spot, `ชุดเบิก ${i + 1}: ${msg(num(c[field]))}`, (x) => { x.claims[i][field] = val; }); });
+  };
+  rate('teacherRate', 'teacher', 'meal', (v, T) => v > (isHigh(T) ? L.mealHigh : L.meal), (v) => `เบี้ยเลี้ยงครู ${fmtNum(v)} บาท/วัน เกินอัตราเหมาจ่าย ${L.meal} บาท (ระดับเชี่ยวชาญขึ้นไป ${L.mealHigh} บาท)`, L.meal);
+  rate('perKm', 'perKm', 'fuel', (v) => v > L.perKm, (v) => `ค่าชดเชยรถยนต์ ${fmtNum(v)} บาท/กม. เกินอัตรา ${L.perKm} บาท/กม.`, L.perKm);
+  trips.forEach((tr, i) => {
+    const st = stayOf(tr, doc); const v = num(tr.stay?.rate); if (!st || !v) return;
+    const flat = tr.stay.type === 'เหมาจ่าย'; const high = isHigh(tr.teachers);
+    const cap = flat ? (high ? L.flatHigh : L.flat) : high ? L.actualHigh : L.actual;
+    if (v > cap) add(`stay-${tr.id}-${flat}-${v}`, ciOf(tr), 'lodging', `การเดินทางที่ ${i + 1}${at(tr.date)}: ค่าที่พัก ${fmtNum(v)} บาท/คน/คืน เกินเพดาน${flat ? 'เหมาจ่าย' : 'จ่ายจริง (ห้องพักคนเดียว)'} ${fmtNum(cap)} บาท`);
+  });
+  // คนหรือรถเดียวกันอยู่ ๒ การเดินทางในวันเดียวกัน = เบิกซ้ำ
+  const byDay = trips.map((tr) => new Set(tripDates({ trips: [tr] }).filter(Boolean)));
+  for (let a = 0; a < trips.length; a++) for (let b = a + 1; b < trips.length; b++) {
+    const day = [...byDay[a]].find((x) => byDay[b].has(x)); if (!day) continue;
+    const who = (t) => [...people(t.teachers), ...people(t.students)].map((x) => nm(x.name)); const B = new Set(who(trips[b]).map(bare));
+    const dup = who(trips[a]).filter((x) => B.has(bare(x)));
+    const ci = [...ciOf(trips[a]), ...ciOf(trips[b])]; const tt = `การเดินทางที่ ${a + 1} และ ${b + 1}${at(day)}`; const id = `${trips[a].id}-${trips[b].id}-${day}`;
+    if (dup.length) add(`dup-${id}-${dup.join(',')}`, ci, 'meal', `${tt}: ${dup.join(', ')} อยู่ทั้ง 2 รายการในวันเดียวกัน เบี้ยเลี้ยงจะเบิกซ้ำ ควรเอาชื่อออกจากรายการหนึ่ง`);
+    const cars = (t) => carsOf(doc, t).filter((v) => num(v.km) && cleanText(v.plate)).map((v) => nm(v.plate)); const P2 = cars(trips[b]);
+    const car = cars(trips[a]).filter((x) => P2.includes(x));
+    if (car.length) add(`car-${id}-${car.join(',')}`, ci, 'fuel', `${tt}: รถทะเบียน ${car.join(', ')} คิดค่าน้ำมันทั้ง 2 รายการในวันเดียวกัน ถ้าไปรอบเดียวควรคิดรายการเดียว`);
+  }
+  return out;
+}
+export function runAdvice(doc, key, keep) {    // keep = กด "คงไว้" ไม่เตือนจุดนี้อีกจนกว่าค่าจะเปลี่ยน
+  const x = claimAdvice(doc).find((o) => o.key === key); if (!x) return false;
+  if (keep) (doc.adviceOk ||= []).push(key); else if (x.act) x.act(doc); else return false;
+  return true;
+}
 function checkCars(n, cars, teachers, W, main = teachers[0]?.name) {
   const many = cars.length > 1; const at = (i) => (many ? `${n} รถคันที่ ${i + 1}` : n);
   const users = new Set(); const plates = new Set();
@@ -1009,7 +1081,7 @@ export function checkClaim(doc) {
       if (!st) E(`${n}: เลือกค้างคืนแล้ว แต่วันที่กลับยังไม่ถูกต้อง (ต้องอยู่หลังวันที่ไป)`);
       else {
         if (!st.dur) W(`${n}: เวลาไปหรือเวลากลับไม่ถูกต้อง (นับวันเบี้ยเลี้ยงไม่ได้)`);
-        else if (st.days > st.auto) W(`${n}: เบี้ยเลี้ยง ${fmtNum(st.days)} วัน มากกว่าที่นับตามเวลาเดินทาง (${st.auto} วัน)`);
+        else if (!B && st.days > st.auto) W(`${n}: เบี้ยเลี้ยง ${fmtNum(st.days)} วัน มากกว่าที่นับตามเวลาเดินทาง (${st.auto} วัน)`);
         if (!st.total) I(`${n}: ค้างคืนแต่ยังไม่ได้ใส่ค่าที่พัก`);
       }
     }
@@ -1054,11 +1126,14 @@ export function checkClaim(doc) {
       const req = bare(c.requester?.name);
       if (!req) { if (!lk) E(`${n}: ยังไม่มีชื่อผู้ขอเบิก`); }
       else if (!people(c.teachers).some((x) => bare(x.name) === req)) W(`${n}: ผู้ขอเบิกไม่อยู่ในรายชื่อครูที่เดินทาง`);
-      if (!num(c.mealDays)) W(`${n}: จำนวนวันเบี้ยเลี้ยงเป็น ๐`);
+      if (!num(c.mealDays) && mealLimit(c)?.days !== 0) W(`${n}: จำนวนวันเบี้ยเลี้ยงเป็น ๐`);
       if (k.St.length && c.forWhom !== 'group') W(`${n}: มีนักเรียนร่วมเดินทาง ควรเลือก "คณะเดินทาง"`, (d) => { d.claims[i].forWhom = 'group'; });
       if (!lk && carsOf(doc, c).length) checkCars(n, carsOf(doc, c), k.T, W, c.requester?.name);
     });
   }
+
+  // ---------- จุดที่ควรเปลี่ยนตามเกณฑ์การเบิก (ไม่รวมใน "แก้ทั้งหมด" เพราะยอดเงินเปลี่ยน)
+  claimAdvice(doc).forEach((x) => out.push({ level: 'warn', msg: x.msg, advice: x.key, act: x.act }));
 
   // ---------- ชื่อสะกดต่างกัน / คำนำหน้าปนกัน
   const names = [];

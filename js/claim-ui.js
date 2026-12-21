@@ -2,8 +2,8 @@
 import { cleanText } from './thai.js';
 import {
   FUNDS, KINDS, blankTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
-  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked, sortClaims, nextDayTrip, stayOf, blankStay, roundBaht, ROUNDS,
-} from './claim.js?v=10';
+  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked, sortClaims, nextDayTrip, stayOf, blankStay, roundBaht, ROUNDS, mealDaysPath,
+} from './claim.js?v=11';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $$ = (s, r) => [...r.querySelectorAll(s)];
@@ -187,7 +187,7 @@ function claimCard(d) {
       <div class="${lk ? 'grid2' : 'grid3'}">${F('ออกเดินทางจาก', SEL(`${p}.departFrom`, c.departFrom, where))}${lk ? '' : F('วันที่ไป', D(`${p}.departDate`, c.departDate))}${F('เวลาไป', I(`${p}.departTime`, c.departTime, '07.30'))}</div>
       <div class="grid3">${F('กลับถึง', SEL(`${p}.returnTo`, c.returnTo, where))}${F('วันที่กลับ', D(`${p}.returnDate`, c.returnDate))}${F('เวลากลับ', I(`${p}.returnTime`, c.returnTime, '16.30'))}</div>
       ${F('ขอเบิกสำหรับ', SEL(`${p}.forWhom`, c.forWhom, [['self', 'ข้าพเจ้า'], ['group', 'คณะเดินทาง']]))}
-      ${lk ? F('จำนวนวันเบี้ยเลี้ยง', I(`${p}.mealDays`, c.mealDays, '', NUM)) : `<h4>ครู</h4>${personList(`${p}.teachers`, c.teachers, true, '+ เพิ่มครู')}
+      ${lk ? F('จำนวนวันเบี้ยเลี้ยง', I(mealDaysPath(d, i), c.mealDays, '', NUM)) : `<h4>ครู</h4>${personList(`${p}.teachers`, c.teachers, true, '+ เพิ่มครู')}
       <h4>นักเรียน</h4>${personList(`${p}.students`, c.students, false, '+ เพิ่มนักเรียน')}
       <div class="grid3">${F('เบี้ยเลี้ยงครู', I(`${p}.teacherRate`, c.teacherRate, '', NUM))}${F('เบี้ยเลี้ยงนักเรียน', I(`${p}.studentRate`, c.studentRate, '', NUM))}${F('จำนวนวัน', I(`${p}.mealDays`, c.mealDays, '', NUM))}</div>
       ${carList(d, p, c)}

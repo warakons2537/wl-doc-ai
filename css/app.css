@@ -582,3 +582,8 @@ mark.hole { background: #fde7b0; color: inherit; border-radius: 3px; }
 .ed2[data-mode="read"] .a4 mark.brk { border-bottom: 0; }
 /* เลขเวอร์ชันข้างชื่อโปรแกรม */
 .brand .ver { font-size: 14px; font-weight: normal; opacity: .7; white-space: nowrap; }
+/* จุดที่ควรเปลี่ยนตามเกณฑ์การเบิก (แสดงบนกระดาษ ไม่พิมพ์) */
+.cp-adv .adv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font: 14px/1.5 system-ui, sans-serif; color: #7a4a00; background: #fff6e5; border: 1px solid #f0cf94; border-radius: 6px; padding: 4px 8px; margin: 3px 0; text-indent: 0; }
+.cp-adv .adv > span { flex: 1 1 60%; }
+.ed2[data-mode="read"] .cp-adv { display: none !important; }
+.advsum { width: 100%; text-align: left; margin-top: 6px; color: #7a4a00; background: #fff6e5; border: 1px solid #f0cf94; border-radius: 8px; padding: 8px 10px; font: inherit; cursor: pointer; }
