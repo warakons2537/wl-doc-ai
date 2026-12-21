@@ -7,7 +7,7 @@ import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
 import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim, claimAdvice, runAdvice, prefillClaim } from './claim.js?v=12';
 import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=12';
-import { openWizard, yearsOf } from './wizard.js?v=1';
+import { openWizard, yearsOf } from './wizard.js?v=2';
 import * as P from './paper.js?v=6';
 import * as CP from './claim-paper.js?v=10';
 import * as NB from './nobreak.js?v=4';
@@ -257,7 +257,8 @@ function startWizard() {
   if (!$('#sheet') || !S.doc) return;
   if (S.mode === 'read') { S.mode = 'type'; $('#ed2').dataset.mode = 'type'; }
   openWizard({
-    doc: () => S.doc, ctx: S.ctx, people: S.people, norm, findPerson, guard, sheet: $('#sheet'), hint: S.wizHint, toast, openFill,
+    doc: () => S.doc, ctx: S.ctx, people: S.people, norm, findPerson, guard, sheet: $('#sheet'), hint: S.wizHint, toast, openFill, prepareFile,
+    readInvite: (btn, payload) => aiOnce(() => busy(btn, 'กำลังอ่าน', () => db.ai('invite', payload))),
     isOff: wizOff, setOff: setWizOff, changed, pushUndo: () => {}, confirm: (m) => confirm(m),
     goAi: (type) => leaveEditor(() => { S.type = type; goHome(); $('#brief')?.focus(); }),
     done: (snap) => { if (JSON.stringify(S.doc) !== snap) { S.undo.push(JSON.parse(snap)); if (S.undo.length > 30) S.undo.shift(); drawPaper(); changed(); } },

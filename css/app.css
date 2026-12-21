@@ -607,3 +607,7 @@ mark.hole { background: #fde7b0; color: inherit; border-radius: 3px; }
 .wiz-more { margin-top: 8px; } .wiz-more summary { cursor: pointer; color: var(--navy-2); font-size: 17px; }
 .wiz-mem { margin: 4px 0; padding-left: 28px; } .wiz-mem small { color: var(--muted); }
 .wiz mark { background: #fde7b0; border-radius: 4px; padding: 0 2px; }
+.wiz-inv { margin: 10px 0; background: #eef4fb; } .wiz-inv .row, .wiz-inv .chips { margin-top: 6px; } .wiz-inv .btn { min-height: 44px; }
+.wiz-rv > * { display: flex; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
+.wiz-rv input { width: 22px; height: 22px; flex: none; margin: 2px 0 0; } .wiz-rv label > span { display: grid; min-width: 0; } .wiz-rv small, .wiz-rv .none { color: var(--muted); } .wiz-rv .none { padding-left: 34px; }
+.wiz-stay { border: 1px solid var(--line); border-radius: 10px; margin: 12px 0 0; padding: 6px 12px; } .wiz-stay label { display: flex; min-height: 44px; align-items: center; gap: 8px; } .wiz [data-yes] { margin-left: auto; }

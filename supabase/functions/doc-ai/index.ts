@@ -1,10 +1,12 @@
 // Supabase Edge Function: doc-ai — สมองของ "WL เอกสาร AI"
-// ร่าง / แก้ตามสั่ง / ตรวจคำผิดและรูปแบบ / สรุปหนังสือรับ / รายชื่อบุคลากร
+// ร่าง / แก้ตามสั่ง / ตรวจคำผิดและรูปแบบ / สรุปหนังสือรับ / อ่านหนังสือเชิญเติมตัวช่วยกรอก / รายชื่อบุคลากร
 // key ของ Gemini อยู่ใน Edge Functions → Secrets → GEMINI_API_KEY เท่านั้น (ห้ามใส่ในไฟล์หรือ repo)
 // ใช้ได้เฉพาะผู้ที่ล็อกอินและบทบาทเป็น teacher หรือ admin ใน WL Admin
 
 const MODELS_DEFAULT = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 const MAX_FILE_B64 = 7_000_000; // ราว 5 MB
+const MAX_FILES = 4;
+const MAX_TOTAL_B64 = 12_000_000; // รวมทุกหน้า ราว 9 MB
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -78,6 +80,10 @@ const SUM_SCHEMA = S('OBJECT', {
     memo_subject: STR, memo_paras: STRS, memo_closing: STR,
   },
   required: ['subject', 'summary', 'actions', 'memo_subject', 'memo_paras', 'memo_closing'],
+});
+const INVITE_SCHEMA = S('OBJECT', {
+  properties: { org: STR, org_short: STR, doc_no: STR, doc_date: STR, subject: STR, event: STR, date_from: STR, date_to: STR, place: STR, brief: STR },
+  required: ['org', 'org_short', 'doc_no', 'doc_date', 'subject', 'event', 'date_from', 'date_to', 'place', 'brief'],
 });
 
 // ---------- เรียก Gemini (ลองรุ่นถัดไปเมื่อรุ่นแรกไม่มี/โควตาเต็ม/ตอบไม่ครบ) ----------
@@ -238,6 +244,31 @@ async function doSummarize(env: Env, f: typeof fetch, input: Record<string, unkn
   return { ...data, model };
 }
 
+// อ่านหนังสือเชิญ (หลายหน้าได้) คืนเฉพาะค่าที่ปรากฏ หน้าเว็บให้ผู้ใช้ตรวจก่อนเติม
+async function doInvite(env: Env, f: typeof fetch, input: Record<string, unknown>) {
+  const list = Array.isArray(input.files) ? input.files : [];
+  if (list.length > MAX_FILES) throw new Error(`แนบได้ครั้งละไม่เกิน ${MAX_FILES} รูป`);
+  const files = list.map(filePart).filter((p): p is Part => !!p);
+  if (files.reduce((n, p) => n + (p.inline_data?.data.length || 0), 0) > MAX_TOTAL_B64) throw new Error('ไฟล์รวมกันใหญ่เกินไป ลองลดจำนวนรูป');
+  const t = clip(input.text, 20000).trim();
+  if (!files.length && t.length < 20) throw new Error('กรุณาแนบหนังสือ (รูป PDF หรือ Word)');
+  const { data, model } = await gemini(env, f, {
+    systemInstruction: { parts: [{ text: `งานนี้คือคัดข้อมูลจากหนังสือราชการหรือหนังสือเชิญที่โรงเรียนได้รับ ไฟล์ที่แนบทั้งหมดเป็นหนังสือฉบับเดียวกัน เรียงหน้าหรือเป็นกำหนดการแนบท้าย
+- org ชื่อเต็มหน่วยงานผู้ส่ง (จากหัวหนังสือหรือท้ายหนังสือ), org_short ชื่อย่อหน่วยงาน เฉพาะเมื่อมีเขียนไว้ในหนังสือ
+- doc_no เลขที่หนังสือหลังคำว่า "ที่" ไม่รวมคำว่า "ที่", doc_date วันที่ของหนังสือ
+- subject ข้อความหลังคำว่า "เรื่อง" ไม่รวมคำว่า "เรื่อง"
+- event ชื่องาน การอบรม การประชุม หรือการแข่งขันที่เชิญให้เข้าร่วม ใช้ชื่อเต็มตามหนังสือ ไม่รวมวันที่และสถานที่
+- date_from, date_to วันแรกและวันสุดท้ายที่จัดงาน ถ้าวันเดียวให้ date_to เป็น "" ไม่ใช่กำหนดส่งใบสมัครหรือวันตอบรับ
+- place สถานที่จัดงาน พร้อมอำเภอและจังหวัดถ้ามีเขียนไว้ ไม่รวมคำว่า "ณ"
+- brief ใจความสำคัญ 1-2 ประโยค ภาษาราชการ เขียนให้ต่อท้ายคำว่า "แจ้งว่า" ได้พอดี ไม่ขึ้นต้นด้วย "แจ้งว่า" ไม่มีข้อมูลส่วนตัวของนักเรียน ไม่ขึ้นบรรทัดใหม่
+วันที่ทุกช่องตอบเป็น YYYY-MM-DD ปีคริสต์ศักราช (พ.ศ. ลบ 543) ถ้าไม่มีวัน เดือน หรือปีครบ ให้ตอบ ""
+คัดลอกตัวเลขและชื่อให้ตรงทุกตัวอักษร ช่องที่ไม่พบหรืออ่านไม่ชัดให้ตอบ "" ห้ามเดาและห้ามเติมจากความรู้ของตนเอง ตอบเป็น JSON เท่านั้น` }] },
+    contents: [{ role: 'user', parts: [{ text: t ? `หนังสือที่ได้รับ:\n${t}` : 'หนังสือที่ได้รับ (ดูไฟล์แนบ)' }, ...files] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 4096, responseMimeType: 'application/json', responseSchema: INVITE_SCHEMA },
+  }, true);
+  return { ...data, model };
+}
+
 // รายชื่อบุคลากร (ตาราง staff ไม่เปิดให้อ่านจากหน้าเว็บ จึงอ่านฝั่งเซิร์ฟเวอร์หลังตรวจสิทธิ์แล้ว)
 async function doStaff(env: Env, f: typeof fetch) {
   const base = env.SUPABASE_URL!, sk = env.SUPABASE_SERVICE_ROLE_KEY;
@@ -288,6 +319,7 @@ export async function handle(req: Request, env: Env, fetchFn: typeof fetch = fet
     if (action === 'revise') return json(await doRevise(env, fetchFn, input));
     if (action === 'proofread') return json(await doProofread(env, fetchFn, input));
     if (action === 'summarize') return json(await doSummarize(env, fetchFn, input));
+    if (action === 'invite') return json(await doInvite(env, fetchFn, input));
     if (action === 'staff') return json(await doStaff(env, fetchFn));
     return json({ error: 'คำสั่งไม่ถูกต้อง' }, 400);
   } catch (e) {

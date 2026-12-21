@@ -1,9 +1,9 @@
 // ตัวช่วยกรอก: ถามทีละเรื่อง (บันทึกข้อความ/คำสั่ง จากแม่แบบ · ชุดเบิก) แล้วเขียนลงเอกสารให้
 // หลัก: ถามเฉพาะที่ระบบไม่รู้ · คำตอบเดียวใช้ทุกจุดที่ซ้ำกัน · ข้ามได้ทุกข้อ · ไม่เขียนทับข้อความที่ผู้ใช้แก้เอง
-import { cleanText, MONTHS, todayISO, toThaiDigits } from './thai.js';
+import { cleanText, MONTHS, toArabicDigits, todayISO, toThaiDigits } from './thai.js';
 import { docFromForm, forms, isCommittee } from './templates.js?v=2';
 import { findHoles, fillHoles } from './holes.js';
-import { bahtText, blankTrip, checkClaim, claimAdvice, claimCalc, carsOf, estimateTotal, fmtNum, num, remainingAfter, runAdvice, shortDate, syncLinks } from './claim.js?v=12';
+import { bahtText, blankStay, blankTrip, checkClaim, claimAdvice, claimCalc, carsOf, estimateTotal, fmtNum, nextDayTrip, num, remainingAfter, runAdvice, shortDate, syncLinks } from './claim.js?v=12';
 import { drawClaimEditor } from './claim-ui.js?v=12';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -119,6 +119,84 @@ export function wizardMode(doc, ctx, people) {
   return doc.wiz && finger(buildFromAnswers(doc.formId, doc.wiz, ctx, people)) === finger(doc) ? 'ask' : 'edited';
 }
 
+// ---------- อ่านหนังสือเชิญ ----------
+const isoOf = (v) => {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(toArabicDigits(cleanText(v))); if (!m) return '';
+  const y = +m[1] > 2400 ? +m[1] - 543 : +m[1]; const iso = `${y}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  const t = new Date(`${iso}T00:00:00Z`); return y > 2000 && y < 2100 && !Number.isNaN(+t) && t.toISOString().slice(0, 10) === iso ? iso : '';
+};
+// ผลจาก AI → ค่าที่ใช้เติมได้ (วันที่ผิดรูปแบบหรือไม่มีจริง = ไม่พบ)
+export function cleanInvite(r) {
+  const s = (v, re) => { const x = toArabicDigits(cleanText(v)).replace(/\s*\n\s*/g, ' ').replace(re || /^$/, ''); return /^(-+|\.{2,}|ไม่พบ|ไม่ระบุ|null)$/.test(x) ? '' : x; };
+  const from = isoOf(r?.date_from); const to = isoOf(r?.date_to);
+  return {
+    org: s(r?.org), orgShort: s(r?.org_short), refNo: s(r?.doc_no, /^ที่\s+/), refDate: isoOf(r?.doc_date), refSubj: s(r?.subject, /^เรื่อง\s*/),
+    event: s(r?.event), when: from ? { from, to: to > from ? to : '' } : null, place: s(r?.place, /^ณ\s+/), brief: s(r?.brief, /^แจ้งว่า\s*/),
+  };
+}
+const daysTo = (from, to) => { const out = []; for (let t = Date.parse(`${from}T00:00:00Z`) + 864e5; t <= Date.parse(`${to}T00:00:00Z`) && out.length < 31; t += 864e5) out.push(new Date(t).toISOString().slice(0, 10)); return out; };
+// ไปเช้าเย็นกลับหลายวัน: คัดลอกการเดินทางแรกเป็นวันละรายการ (วันที่มีอยู่แล้วไม่ทำซ้ำ)
+export function expandDays(d, to) {
+  const base = d.trips?.[0]; if (!base?.date || base.stay?.on) return 0;
+  let at = 0; const add = daysTo(base.date, to).filter((x) => !d.trips.some((t) => t.date === x));
+  add.forEach((x) => { const t = nextDayTrip(base); t.date = x; d.trips.splice(++at, 0, t); });
+  if (add.length) syncLinks(d);
+  return add.length;
+}
+const MAX_PAGES = 4;
+// กล่องแนบหนังสือในขั้นแรก · rows() คืนช่องที่เติมได้: { k, l, now, val, show, set } · multi = ถามค้างคืนเมื่อจัดหลายวัน
+function inviteBox(ui, root, { keys, now, set, multi }) {
+  const { H } = ui; const list = ui.pages; const box = document.createElement('div'); box.className = 'auto-box wiz-inv';
+  const pick = (label, cls) => `<label class="btn small ${cls}"><input type="file" accept=".docx,.pdf,image/*" multiple data-inv hidden>${label}</label>`;
+  const draw = () => {
+    box.innerHTML = !list.length ? `<b>มีหนังสือเชิญอยู่แล้ว?</b> ให้ AI อ่านแล้วเติมให้<div class="row wrap">${pick('📷 ถ่ายรูปหรือแนบหนังสือ', '')}</div>`
+      : `<div class="chips">${list.map((f, i) => `<span class="chip">${esc(f.label)} <button type="button" data-drop="${i}" aria-label="เอา ${esc(f.label)} ออก">×</button></span>`).join('')}</div>
+        <div class="row wrap">${list.every((f) => f.image) && list.length < MAX_PAGES ? pick('+ เพิ่มหน้า', 'ghost') : ''}<button type="button" class="btn small primary" data-read>ให้ AI อ่าน</button></div>`;
+    const inp = box.querySelector('[data-inv]');
+    if (inp) inp.onchange = H.guard(async () => {
+      const files = [...inp.files]; inp.disabled = true;
+      try {
+        for (const f of files) {
+          const x = await H.prepareFile(f); const image = /^image\//.test(x.file?.mime || '');
+          if (list.length && !(image && list.every((p) => p.image))) throw new Error('PDF หรือ Word แนบได้ครั้งละ 1 ไฟล์ และไม่ปนกับรูป');
+          if (list.length >= MAX_PAGES) throw new Error(`แนบได้ครั้งละไม่เกิน ${MAX_PAGES} รูป`);
+          list.push({ ...x, image, label: image ? 'รูป' : x.name });
+        }
+      } finally { list.forEach((p, i) => { if (p.image) p.label = `หน้า ${i + 1}`; }); draw(); }
+    });
+    box.querySelectorAll('[data-drop]').forEach((b) => { b.onclick = () => { list.splice(+b.dataset.drop, 1); list.forEach((p, i) => { if (p.image) p.label = `หน้า ${i + 1}`; }); draw(); }; });
+    const rd = box.querySelector('[data-read]');
+    if (rd) rd.onclick = H.guard(async () => {
+      box.querySelectorAll('[data-drop],[data-inv]').forEach((b) => { b.disabled = true; });
+      let r; try { r = await H.readInvite(rd, { files: list.map((p) => p.file).filter(Boolean), text: list.map((p) => p.text || '').join('\n') }); } finally { box.querySelectorAll('[data-drop],[data-inv]').forEach((b) => { b.disabled = false; }); }
+      if (!ui.alive()) return;                      // ปิดตัวช่วยไปแล้วระหว่างรอ
+      const v = cleanInvite(r);
+      if (!keys.some(([k]) => v[k])) throw new Error('ไม่พบข้อมูลหนังสือเชิญในไฟล์นี้ ลองถ่ายใหม่ให้ชัด');
+      review(v);
+    });
+  };
+  const text = (x) => (x && typeof x === 'object' ? dateText(x.from, x.to) : isoOf(x) ? dateText(x) : cleanText(x));
+  function review(v) {
+    const rows = keys.map(([k, l]) => ({ k, l, val: v[k], old: text(now(k)), show: text(v[k]) }));
+    ui.sub('ตรวจก่อนเติม', 'เทียบกับหนังสือจริงอีกครั้ง โดยเฉพาะเลขที่และวันที่', (el) => {
+      const long = multi && v.when?.to;
+      el.innerHTML = `<div class="wiz-rv">${rows.map((x, i) => (!x.val ? `<div class="none"><b>${esc(x.l)}</b><span>ไม่พบในหนังสือ</span></div>`
+        : x.old === x.show ? `<div class="none"><b>${esc(x.l)}</b><span>${esc(x.show)} (ตรงกับที่กรอกไว้)</span></div>`
+          : `<label><input type="checkbox" data-r="${i}" ${x.old ? '' : 'checked'}><span><b>${esc(x.l)}</b>${x.old ? `<small>เดิม: ${esc(x.old)}</small>` : ''}<span>${x.old ? 'ใหม่: ' : ''}${esc(x.show)}</span></span></label>`)).join('')}</div>
+        ${long ? `<fieldset class="wiz-stay"><legend>งานนี้จัดหลายวัน ไปแบบไหน</legend><label class="check"><input type="radio" name="wzstay" value="stay"> ค้างคืน (ใบเบิกใบเดียว)</label><label class="check"><input type="radio" name="wzstay" value="day"> ไปเช้าเย็นกลับ (แยกใบเบิกวันละใบ)</label></fieldset>` : ''}
+        <p class="wiz-miss" role="alert"></p><div class="wiz-f"><button type="button" class="btn" data-no>ยกเลิก</button><button type="button" class="btn primary" data-yes>เติมช่องที่เลือก</button></div>`;
+      el.querySelector('[data-no]').onclick = () => ui.redraw();
+      el.querySelector('[data-yes]').onclick = () => {
+        const on = rows.filter((_, i) => el.querySelector(`[data-r="${i}"]`)?.checked); const how = el.querySelector('[name="wzstay"]:checked')?.value;
+        if (long && on.some((x) => x.k === 'when') && !how) { el.querySelector('.wiz-miss').textContent = 'เลือกก่อนว่าค้างคืนหรือไปเช้าเย็นกลับ'; return; }
+        on.forEach((x) => set(x.k, x.val, how)); list.length = 0; H.changed(); ui.redraw();
+        H.toast(on.length ? `เติมให้แล้ว ${on.length} ช่อง` : 'ไม่ได้เลือกช่องใด จึงไม่ได้เติม');
+      };
+    });
+  }
+  draw(); root.prepend(box);
+}
+
 // ---------- คำแนะนำรายช่องของชุดเบิก ----------
 const TIPS = [
   [/^parts$/, 'ยังไม่ได้ไป เลือก "ทั้งชุด" จะได้ทั้งบันทึกขออนุมัติและใบเบิก'],
@@ -136,7 +214,7 @@ const TIPS = [
 ];
 
 // ---------- หน้าต่างตัวช่วย ----------
-// H: { doc, ctx, people, findPerson, norm, sheet, changed, done(snap), toast, openFill, goAi, hint, isOff, setOff, guard }
+// H: { doc, ctx, people, findPerson, norm, sheet, changed, done(snap), toast, prepareFile, readInvite(btn, payload), openFill, goAi, hint, isOff, setOff, guard }
 export function openWizard(H) {
   const mode = wizardMode(H.doc(), H.ctx, H.people);
   if (mode === 'edited') {
@@ -152,12 +230,13 @@ export function openWizard(H) {
     <div class="wiz-f"><button class="btn" type="button" id="wzback">‹ ย้อนกลับ</button><button class="btn ghost" type="button" id="wzskip">ข้ามไปก่อน</button><button class="btn primary" type="button" id="wznext">ถัดไป ›</button></div></div>
     <label class="check small wiz-off"><input type="checkbox" id="wzoff" ${H.isOff() ? 'checked' : ''}> ไม่ต้องขึ้นเองเมื่อสร้างเอกสารใหม่ (กดปุ่ม 🪄 เรียกได้เสมอ)</label></div>`;
   const $ = (s) => sheet.querySelector(s); const box = $('.wiz'); const body = $('#wzb');
-  const close = () => { document.removeEventListener('keydown', onKey); sheet.innerHTML = ''; H.done(snap); };
+  const close = () => { ui.flush(); document.removeEventListener('keydown', onKey); sheet.innerHTML = ''; H.done(snap); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   const tip = (t) => { const el = $('#wztip'); el.hidden = !t; el.textContent = t ? `💡 ${t}` : ''; };
   function draw() {
     const s = steps[at]; const last = at === steps.length - 1;
+    $('.wiz-b .wiz-f').hidden = false;
     $('#wzp').innerHTML = steps.length > 1 ? `<span>ขั้นที่ ${toThaiDigits(at + 1)} จาก ${toThaiDigits(steps.length)}</span>${steps.map((_, i) => `<i class="${i <= at ? 'on' : ''}"></i>`).join('')}` : '';
     $('#wzt').textContent = s.title; $('#wzm').textContent = ''; tip(s.tip);
     $('#wzback').hidden = !at; $('#wzskip').hidden = last || !!s.noNext; $('#wznext').hidden = !!s.noNext; $('#wznext').textContent = last ? 'เสร็จสิ้น ✓' : 'ถัดไป ›';
@@ -171,7 +250,10 @@ export function openWizard(H) {
     const t = e.target.dataset.q ? Q[e.target.dataset.q].tip : TIPS.find(([re]) => re.test(e.target.dataset.p || ''))?.[1];
     tip(t || steps[at].tip);
   });
-  const ui = { H, body, steps: (s, i = 0) => { steps = s; at = i; draw(); }, redraw: draw };
+  const ui = { H, body, steps: (s, i = 0) => { steps = s; at = i; draw(); }, redraw: draw, pages: [], dayTo: '', alive: () => box.isConnected,
+    // หน้าแทรก (ตรวจค่าที่ AI อ่าน) กลับขั้นเดิมด้วย redraw
+    sub: (title, t, fn) => { $('#wzt').textContent = title; $('#wzm').textContent = ''; tip(t); $('.wiz-b .wiz-f').hidden = true; fn(body); box.scrollTop = 0; box.focus(); },
+    flush: () => { if (ui.dayTo) { const n = expandDays(H.doc(), ui.dayTo); ui.dayTo = ''; if (n) H.changed(); } } };
   if (mode === 'claim') ui.steps(claimSteps(ui)); else if (mode === 'pick') ui.steps([pickStep(ui)]); else ui.steps(formSteps(ui));
 }
 
@@ -207,13 +289,15 @@ function formSteps(ui) {
     return `<div class="field"><label><span>${esc(q.l)}</span>${inner}</label>${q.opts ? `<div class="chips">${q.opts.map((o) => `<button type="button" class="chip-btn" data-opt="${k}">${esc(o)}</button>`).join('')}</div>` : ''}</div>`;
   };
   const ok = (k) => !!answerText(k, a, H.ctx);
-  const steps = SPEC[id].p.map(([title, ks]) => { const keys = ks.split(' '); return {
+  const INV = [['org', 'หน่วยงาน'], ['refNo', 'เลขที่หนังสือ'], ['refDate', 'หนังสือลงวันที่'], ['refSubj', 'เรื่อง'], ['event', 'ชื่องาน'], ['when', 'วันที่จัด'], ['place', 'สถานที่'], ['brief', 'ใจความสำคัญ']].filter(([k]) => keysOf(id).includes(k));
+  const steps = SPEC[id].p.map(([title, ks], n) => { const keys = ks.split(' '); return {
     title, tip: Q[keys[0]].tip, missing: () => keys.filter((k) => !ok(k)).map((k) => Q[k].l),
     draw: (root) => {
       root.innerHTML = `${keys.map(field).join('')}<datalist id="wzpeople">${H.people.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>`;
       root.querySelectorAll('[data-q]').forEach((el) => el.addEventListener(el.type === 'date' ? 'change' : 'input', () => {
         const k = el.dataset.q; if (el.dataset.k) a[k] = { ...(a[k] || {}), [el.dataset.k]: el.value }; else a[k] = el.value; apply();
       }));
+      if (!n && keys.includes('refNo')) inviteBox(ui, root, { keys: INV, now: (k) => a[k], set: (k, v) => { a[k] = v; apply(); } });
       root.querySelectorAll('[data-opt]').forEach((b) => { b.onclick = () => { const el = root.querySelector(`[data-q="${b.dataset.opt}"]`); el.value = b.textContent; a[b.dataset.opt] = b.textContent; apply(); el.focus(); }; });
     },
   }; });
@@ -252,8 +336,22 @@ function claimSteps(ui) {
   const has = (v) => !!cleanText(String(v ?? ''));
   const card = (k) => (root) => { root._only = null; drawClaimEditor(root, H, [k]); };
   const ensure = () => { if (!T().length) { (d.trips ||= []).push(blankTrip(d)); syncLinks(d); H.changed(); } };
+  // หนังสือเชิญ → ช่องของชุดเบิก (วันที่และสถานที่ลงในการเดินทางรายการแรก)
+  const MAP = { org: 'refOrg', orgShort: 'refShort', refNo: 'refNo', refDate: 'refDate', event: 'eventName' };
+  const INV = [['org', 'หน่วยงาน'], ['orgShort', 'ชื่อย่อหน่วยงาน'], ['refNo', 'เลขที่หนังสือ'], ['refDate', 'หนังสือลงวันที่'], ['event', 'ชื่องาน'], ['when', 'วันที่จัด'], ['place', 'สถานที่']];
+  const invNow = (k) => { if (MAP[k]) return d[MAP[k]]; const t = T()[0]; return k === 'place' ? t?.venue : t?.date ? { from: t.date, to: t.stay?.on ? t.stay.endDate : '' } : ''; };
+  const invSet = (k, v, how) => {
+    if (MAP[k]) { d[MAP[k]] = v; return; }
+    ensure(); const t = T()[0];
+    if (k === 'place') t.venue = v;
+    else {
+      t.date = v.from; ui.dayTo = v.to && how === 'day' ? v.to : '';
+      if (v.to && how === 'stay') t.stay = { ...blankStay(t), ...(t.stay || {}), on: true, endDate: v.to }; else if (t.stay) t.stay.on = false;
+    }
+    syncLinks(d);
+  };
   const steps = [
-    { title: 'ไปงานอะไร?', tip: H.hint?.from ? `เติมให้จากชุดเบิกล่าสุดแล้ว: ${H.hint.from} ตรวจอีกครั้งในขั้นถัดไป` : 'หยิบหนังสือเชิญมาดูประกอบ จะกรอกได้เร็วขึ้น', draw: (r) => { card('w1')(r); r.querySelector('[data-p="parts"]')?.addEventListener('change', () => ui.steps(claimSteps(ui))); }, missing: () => (has(d.eventName) ? [] : ['ชื่องาน']) },
+    { title: 'ไปงานอะไร?', tip: H.hint?.from ? `เติมให้จากชุดเบิกล่าสุดแล้ว: ${H.hint.from} ตรวจอีกครั้งในขั้นถัดไป` : 'หยิบหนังสือเชิญมาดูประกอบ จะกรอกได้เร็วขึ้น', draw: (r) => { card('w1')(r); inviteBox(ui, r, { keys: INV, now: invNow, set: invSet, multi: true }); r.querySelector('[data-p="parts"]')?.addEventListener('change', () => ui.steps(claimSteps(ui))); }, missing: () => (has(d.eventName) ? [] : ['ชื่องาน']) },
     ...(d.parts === 'b' ? [] : [{ title: 'ใช้เงินโครงการไหน?', tip: 'ข้อมูลโครงการดูจากแผนปฏิบัติการ ถ้ายอดเงินไม่แน่ใจให้ถามงานแผนงาน',
       draw: (r) => {
         card('w2')(r); const rem = H.hint?.rem; if (rem === undefined) return;
@@ -262,13 +360,18 @@ function claimSteps(ui) {
         b.querySelector('button').onclick = () => { d.remainingBefore = String(rem); H.changed(); ui.redraw(); };
         r.querySelector('.card').append(b);
       }, missing: () => [!has(d.project) && 'โครงการ', !has(d.remainingBefore) && 'เงินคงเหลือ'].filter(Boolean) }]),
-    { title: 'ไปวันไหน ที่ไหน?', tip: 'ใส่เวลาตามจริง เพราะใช้นับเบี้ยเลี้ยง', draw: (r) => { ensure(); card('w3')(r); }, missing: () => each((t) => [!t.date && 'วันที่', !has(t.venue) && 'สถานที่'].filter(Boolean)) },
+    { title: 'ไปวันไหน ที่ไหน?', tip: 'ใส่เวลาตามจริง เพราะใช้นับเบี้ยเลี้ยง', draw: (r) => {
+      ensure(); card('w3')(r); if (!ui.dayTo) return;
+      const b = document.createElement('div'); b.className = 'auto-box';
+      b.innerHTML = `ไปเช้าเย็นกลับถึงวันที่ <b>${esc(dateText(ui.dayTo))}</b> กรอกแค่วันแรก ระบบจะคัดลอกคนและรถเป็นวันละใบให้ในขั้นสรุป <button type="button" class="btn small ghost">ไม่ต้องคัดลอก</button>`;
+      b.querySelector('button').onclick = () => { ui.dayTo = ''; ui.redraw(); }; r.prepend(b);
+    }, missing: () => each((t) => [!t.date && 'วันที่', !has(t.venue) && 'สถานที่'].filter(Boolean)) },
     { title: 'ใครไปบ้าง?', tip: 'ครูคนแรกเป็นผู้ขอเบิก', draw: (r) => { ensure(); card('w4')(r); }, missing: () => each((t) => ((t.teachers || []).some((x) => has(x.name)) ? [] : ['ครูอย่างน้อย ๑ คน'])) },
     { title: 'ไปรถใคร?', tip: 'ไม่ได้ใช้รถส่วนตัว ให้กด ✕ เอารถออก แล้วกด "ข้ามไปก่อน"', draw: (r) => { ensure(); card('w5')(r); }, missing: () => each((t) => carsOf(d, t).flatMap((v) => [!has(v.plate) && 'ทะเบียนรถ', !num(v.km) && 'ระยะทาง'].filter(Boolean))) },
     { title: 'สรุปก่อนเสร็จ', tip: 'กด "เสร็จสิ้น" แล้วตรวจและแก้บนกระดาษได้ทุกช่อง', draw: drawSum },
   ];
   function drawSum(root) {
-    root._only = null; syncLinks(d);
+    root._only = null; ui.flush(); syncLinks(d);
     const adv = claimAdvice(d); const err = checkClaim(d).filter((x) => x.level === 'error');
     root.innerHTML = `<div class="auto-box">${d.parts === 'b' ? '' : `ประมาณการ <b>${esc(fmtNum(estimateTotal(d)))}</b> บาท · คงเหลือ <b>${esc(fmtNum(remainingAfter(d)))}</b> บาท<br>`}${d.parts === 'a' ? '' : (d.claims || []).map((c) => `ใบเบิก ${esc(shortDate(c.departDate) || 'ยังไม่ระบุวันที่')} <b>${esc(fmtNum(claimCalc(d, c).total))}</b> บาท · ผู้ขอเบิก ${esc(c.requester?.name || '-')}`).join('<br>')}</div>
       <ul class="issues">${err.map((x) => `<li class="error"><span class="ic">●</span><span class="msg">${esc(x.msg)}</span></li>`).join('')}${adv.map((x) => `<li class="warn"><span class="ic">▲</span><span class="msg">${esc(x.msg)}</span>${x.act ? `<button type="button" class="btn small" data-a="${esc(x.key)}">แก้ให้</button>` : ''}<button type="button" class="btn small ghost" data-ok="${esc(x.key)}">คงไว้</button></li>`).join('')}
