@@ -2,8 +2,8 @@
 import { cleanText } from './thai.js';
 import {
   FUNDS, KINDS, blankTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
-  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked,
-} from './claim.js?v=7';
+  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked, sortClaims, nextDayTrip,
+} from './claim.js?v=8';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $$ = (s, r) => [...r.querySelectorAll(s)];
@@ -120,6 +120,7 @@ function tripCard(d) {
       ${tr.map?.src ? `<img class="map-thumb" src="${esc(tr.map.src)}" alt="แผนที่ ${i + 1}">` : '<p class="muted small">ยังไม่มีภาพ (ในไฟล์จะเป็นกรอบว่างให้วางภาพเอง)</p>'}
       <div class="row wrap"><label class="btn small"><input type="file" accept="image/*" data-map="${i}" hidden>${tr.map?.src ? 'เปลี่ยนภาพ' : 'เลือกภาพแผนที่'}</label>
         ${tr.map?.src ? BTN(`data-unmap="${i}"`, 'เอาภาพออก') : ''}</div>
+      ${BTN(`data-nextday="${i}"`, '+ ไปอีกวัน (คัดลอกรายการนี้เป็นวันถัดไป)', 'small')}
     </div>`).join('')}
     ${BTN('data-addtrip="1"', '+ เพิ่มการเดินทาง', 'small')}
   </div>`;
@@ -334,11 +335,12 @@ function bindClaimEditor(root, H) {
   $$('[data-copykm]', root).forEach((b) => { b.onclick = () => { const v = getPath(d(), b.dataset.copykm).vehicles; v.forEach((x) => { x.km = v[0].km; }); redraw(); }; });
   $$('[data-addline]', root).forEach((b) => { b.onclick = () => { d()[b.dataset.addline].push(''); redraw(); }; });
   $$('[data-addtrip]', root).forEach((b) => { b.onclick = () => { (d().trips ||= []).push(blankTrip(d())); redraw(); }; });
+  $$('[data-nextday]', root).forEach((b) => { b.onclick = () => { const i = +b.dataset.nextday; d().trips.splice(i + 1, 0, nextDayTrip(d().trips[i])); redraw(); }; });
   $$('[data-addextra]', root).forEach((b) => { b.onclick = () => { (d().extras ||= []).push({ name: '', qty: '', unit: '', price: '', kind: 'use' }); redraw(); }; });
   $$('[data-addclaim]', root).forEach((b) => {
     b.onclick = () => {
       const id = root.querySelector('#newclaim')?.value; const tr = (d().trips || []).find((x) => x.id === id); if (!tr) return;
-      delete tr.noClaim; redraw();          // syncLinks สร้างให้และเชื่อมกับการเดินทาง
+      delete tr.claimOff; redraw();          // syncLinks สร้างให้และเชื่อมกับการเดินทาง
     };
   });
   $$('[data-totrips]', root).forEach((b) => { b.onclick = () => (H.go ? H.go('trips') : root.querySelector('.trip')?.scrollIntoView()); });
@@ -355,7 +357,7 @@ function bindClaimEditor(root, H) {
       const [path, at, dir] = b.dataset.mv.split(':'); const arr = getPath(d(), path); const i = +at; const j = i + Number(dir);
       if (!arr || j < 0 || j >= arr.length) return;
       [arr[i], arr[j]] = [arr[j], arr[i]];
-      if (path === 'trips') { const at2 = (c) => { const n = arr.findIndex((x) => x.id === c.tripId); return n < 0 ? 999 : n; }; (d().claims || []).sort((a, b2) => at2(a) - at2(b2)); }
+      if (path === 'trips') sortClaims(d());
       redraw();
     };
   });
@@ -367,7 +369,7 @@ function bindClaimEditor(root, H) {
       const msg = path === 'trips' ? 'ลบการเดินทางนี้? (ชุดเบิกที่เชื่อมอยู่จะถูกลบด้วย)' : path === 'claims' ? 'ลบชุดเบิกนี้ทั้งชุด?' : 'ลบรายการนี้?';
       if (!empty && !H.confirm(msg)) return;
       H.pushUndo(); arr.splice(i, 1);
-      if (path === 'claims') { const tr = (d().trips || []).find((x) => x.id === v.tripId); if (tr) tr.noClaim = true; }
+      if (path === 'claims') { const tr = (d().trips || []).find((x) => x.id === v.tripId); if (tr) tr.claimOff = true; }
       if (path === 'paras' && !arr.length) arr.push('');
       if (/\.vehicles$/.test(path)) carDocs(d(), path.replace(/\.vehicles$/, ''), arr.length + 1);
       redraw();

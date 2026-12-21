@@ -157,7 +157,7 @@ export function ensureVehicles(doc) {
 // ================================================================== เชื่อมชุดเบิกกับการเดินทาง (๑ การเดินทาง = ๑ ชุดเบิก)
 // c.linked = true: ครู นักเรียน รถ วันที่ไป สถานที่ อัตรา มาจากการเดินทางเสมอ · false = ผู้ใช้แยกแก้เอง
 // ช่องใน SOFT ตามการเดินทางจนกว่าผู้ใช้จะพิมพ์แก้เอง (c.auto = ค่าที่ระบบใส่ให้ล่าสุด)
-// tr.noClaim = ผู้ใช้ลบชุดเบิกของการเดินทางนี้แล้ว ไม่ต้องสร้างให้อีก
+// tr.claimOff = ผู้ใช้ลบชุดเบิกของการเดินทางนี้แล้ว ไม่ต้องสร้างให้อีก
 const HARD = ['departDate', 'toPlaceFull', 'teachers', 'students', 'vehicles', 'perKm', 'teacherRate', 'studentRate'];
 const SOFT = ['date', 'orderDate', 'returnDate', 'mission', 'toPlace', 'forWhom', 'docs'];
 const pick2 = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
@@ -188,6 +188,16 @@ export function linkClaim(doc, c) {           // กดเชื่อม: ใ�
   c.linked = true; delete c.oldDiff; pullFromTrip(doc, c, tr);
 }
 export function unlinkClaim(c) { c.linked = false; delete c.auto; delete c.oldDiff; }
+export function sortClaims(doc) {             // เรียงชุดเบิกตามลำดับการเดินทาง
+  const at = (c) => { const n = (doc.trips || []).findIndex((x) => x.id === c.tripId); return n < 0 ? 999 : n; };
+  (doc.claims || []).sort((a, b) => at(a) - at(b));
+}
+// ไปอีกวัน: คัดลอกการเดินทางเป็นรายการวันถัดไป (ครู นักเรียน รถ ระยะทาง สถานที่ แผนที่เหมือนเดิม)
+export function nextDayTrip(tr) {
+  const t = JSON.parse(JSON.stringify(tr)); t.id = uid(); delete t.claimOff;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(tr.date || '')) t.date = new Date(Date.parse(`${tr.date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  return t;
+}
 // ทำให้ชุดเบิกตรงกับการเดินทาง (เรียกทุกครั้งที่เอกสารเปลี่ยน เรียกซ้ำได้)
 export function syncLinks(doc) {
   if (!Array.isArray(doc.claims)) doc.claims = [];
@@ -200,14 +210,17 @@ export function syncLinks(doc) {
       c.linked = key(c) === key(f) && sameCars(carsOf(doc, c), f.vehicles);
       if (c.linked) c.auto = autoOf(f); else c.oldDiff = true;
     });
-    if (doc.parts !== 'a') trips.forEach((tr) => { if (!doc.claims.some((c) => c.tripId === tr.id)) tr.noClaim = true; });
     doc.linkV = 1;
   }
   doc.claims = doc.claims.filter((c) => !isLinked(c) || tripOf(doc, c));     // ลบการเดินทาง → ชุดเบิกที่เชื่อมอยู่หายตาม
+  let added = false;
   if (doc.parts !== 'a') trips.forEach((tr) => {
-    if (tr.noClaim || doc.claims.some((c) => c.tripId === tr.id)) return;
+    delete tr.noClaim;                         // v14 เคยกันไม่ให้สร้างในเอกสารเก่า
+    if (tr.claimOff || doc.claims.some((c) => c.tripId === tr.id)) return;
+    added = true;
     const c = claimFromTrip(doc, tr); doc.claims.push({ ...c, linked: true, auto: autoOf(c) });
   });
+  if (added) sortClaims(doc);
   doc.claims.forEach((c) => { if (isLinked(c)) pullFromTrip(doc, c, tripOf(doc, c)); });
   return doc;
 }

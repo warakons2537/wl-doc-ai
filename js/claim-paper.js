@@ -6,7 +6,7 @@ import { cleanText, toThaiDigits, MONTHS } from './thai.js';
 import {
   FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, isLinked, fmtNum, bahtText,
   fullDate, shortDate, dateRangeText, num,
-} from './claim.js?v=7';
+} from './claim.js?v=8';
 import { memoBody, PLAIN } from './paper.js?v=5';
 import { markup } from './nobreak.js?v=3';
 
@@ -156,7 +156,7 @@ export function claimPagesHtml(d, { people = [] } = {}) {
     const comp = [...others.map((x) => `${nm(x.name)} ตำแหน่ง ${nm(x.position)}`), ...k.St.map((x) => nm(x.name))];
     if (comp.length > 1) comp[comp.length - 1] = `และ ${comp[comp.length - 1]}`;
     const dur = k.dur;
-    page(`แบบ ๘๗๐๘ ส่วนที่ ๑ หน้า ๑ (${dd})`, `
+    page(`แบบ ๘๗๐๘ ส่วนที่ ๑ หน้า ๑ (${dd})`, `${c.oldDiff ? `<div class="cp-bar" contenteditable="false"><span>ใบเบิกนี้ข้อมูลไม่ตรงกับการเดินทาง และยังไม่อัปเดตตาม</span>${TOOL(`link:${ci}`, 'อัปเดตจากการเดินทาง')}</div>` : ''}
       ${ln(`สัญญาเงินยืมเลขที่ ${F(`${p}.loanNo`, c.loanNo, '-')} วันที่ ${F(`${p}.loanDate`, c.loanDate, '-')}<span class="fr">ส่วนที่ ${T('1')}</span>`)}
       ${ln(`ชื่อผู้ยืม ${F(`${p}.loanName`, c.loanName, '-')} จำนวนเงิน ${F(`${p}.loanAmount`, c.loanAmount, '-')} บาท<span class="fr">แบบ ${T('8708')}</span>`)}
       ${ln('<b>ใบเบิกค่าใช้จ่ายในการเดินทางไปราชการ</b>', 'c big gap')}
