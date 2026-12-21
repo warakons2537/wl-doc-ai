@@ -2,8 +2,8 @@
 import { cleanText } from './thai.js';
 import {
   FUNDS, KINDS, blankTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
-  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked, sortClaims, nextDayTrip, stayOf, blankStay,
-} from './claim.js?v=9';
+  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked, sortClaims, nextDayTrip, stayOf, blankStay, roundBaht, ROUNDS,
+} from './claim.js?v=10';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $$ = (s, r) => [...r.querySelectorAll(s)];
@@ -51,7 +51,7 @@ function carList(d, base, x) {
     ${BTN(`data-addcar="${base}"`, '+ เพิ่มรถ')}
     <div class="sum-line" data-info="cars:${base}"></div>`;
 }
-const carSum = (cars, perKm) => { const on = cars.filter((v) => num(v.km)); return `รถ ${on.length} คัน · ค่าน้ำมันรวม <b>${fmtNum(on.reduce((a, v) => a + Math.round(num(v.km) * num(perKm) * 100) / 100, 0))}</b> บาท`; };
+const carSum = (d, cars, perKm) => { const on = cars.filter((v) => num(v.km)); return `รถ ${on.length} คัน · ค่าน้ำมันรวม <b>${fmtNum(on.reduce((a, v) => a + roundBaht(d, num(v.km) * num(perKm)), 0))}</b> บาท`; };
 
 function memoCard(d, H) {
   const auto = memoAuto(d);
@@ -96,6 +96,7 @@ function projectCard(d) {
     <div class="sum-line" data-info="budget"></div>
     <h4>อัตรา</h4>
     <div class="grid3">${F('เบี้ยเลี้ยงครู/คน/วัน', I('rates.teacher', d.rates?.teacher, '', NUM))}${F('เบี้ยเลี้ยงนักเรียน/คน/วัน', I('rates.student', d.rates?.student, '', NUM))}${F('ค่าน้ำมัน บาท/กม.', I('rates.perKm', d.rates?.perKm, '', NUM))}</div>
+    ${F('เศษสตางค์ (ใช้ทั้งชุด)', SEL('round', d.round || 'down', ROUNDS))}
     ${F('ต้นทาง (สถานที่ออกเดินทาง)', I('fromPlace', d.fromPlace))}
     <div class="grid2">${F('อำเภอ', I('district', d.district))}${F('จังหวัด', I('province', d.province))}</div>
     ${F('สังกัด (ใช้ในหลักฐานการจ่ายเงิน)', I('affiliation', d.affiliation))}
@@ -252,15 +253,15 @@ function updateInfo(root, d) {
   }
   set('order', pageOrder(d).map((x) => `<li>${esc(x)}</li>`).join(''));
   (d.trips || []).forEach((tr, i) => {
-    set(`cars:trips.${i}`, carSum(carsOf(d, tr), d.rates?.perKm));
-    const st = stayOf(tr);
+    set(`cars:trips.${i}`, carSum(d, carsOf(d, tr), d.rates?.perKm));
+    const st = stayOf(tr, d);
     set(`stay:${i}`, !st ? 'ใส่วันที่ไปและวันที่กลับ (หลังวันที่ไป)' : `พัก ${st.nights} คืน · ${st.dur ? `รวม ${st.dur.days * 24 + st.dur.hours} ชั่วโมง ` : ''}เบี้ยเลี้ยง <b>${fmtNum(st.days)}</b> วัน · ค่าที่พัก <b>${fmtNum(st.total)}</b> บาท`);
   });
   $$('[data-caruser]', root).forEach((el) => { if (el === document.activeElement) return; const x = getPath(d, el.dataset.caruser); const v = getPath(d, el.dataset.p.replace(/\.user$/, '')); if (x && v) el.innerHTML = carUserOptions(x, v); });
   (d.claims || []).forEach((c, i) => {
     const nT = (c.teachers || []).map((x) => cleanText(x.name)).filter(Boolean); const nS = (c.students || []).filter((x) => cleanText(x.name)).length;
     set(`link:${i}`, `ครู ${nT.length} คน${nT.length ? ` (${nT.map(esc).join(', ')})` : ''} · นักเรียน ${nS} คน · รถ ${(c.vehicles || []).filter((v) => num(v.km)).length} คัน`);
-    set(`cars:claims.${i}`, carSum(carsOf(d, c), c.perKm));
+    set(`cars:claims.${i}`, carSum(d, carsOf(d, c), c.perKm));
     const k = claimCalc(d, c);
     set(`claim:${i}`, `รวมเบิก <b>${fmtNum(k.total)}</b> บาท · เบี้ยเลี้ยง ${fmtNum(k.meals)} · ค่าพาหนะ ${fmtNum(k.vehicle)}${k.lodging ? ` · ที่พัก ${fmtNum(k.lodging)}` : ''}${k.other ? ` · อื่น ๆ ${fmtNum(k.other)}` : ''}`);
     if (c.notesAuto) set(`notes:${i}`, claimNotes(d, c).map((x) => esc(x)).join('<br>'));

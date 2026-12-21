@@ -4,9 +4,9 @@
 // วันที่: data-dt="path" · ช่องเลือก: data-set="path=ค่า" · เปิด/ปิด: data-tg="path" · ปุ่มเครื่องมือ (ไม่พิมพ์): .cp-tool[data-cact]
 import { cleanText, toThaiDigits, MONTHS } from './thai.js';
 import {
-  FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, isLinked, tripDates, fmtNum, bahtText,
+  FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, isLinked, tripDates, roundBaht, fmtNum, bahtText,
   fullDate, shortDate, dateRangeText, num,
-} from './claim.js?v=9';
+} from './claim.js?v=10';
 import { memoBody, PLAIN } from './paper.js?v=5';
 import { markup } from './nobreak.js?v=3';
 
@@ -109,7 +109,7 @@ export function claimPagesHtml(d, { people = [] } = {}) {
     const body = tripRows.map((r, i) => `<tr><td class="c">${V(String(i + 1))}</td><td>${V(r.name)}${r.sub ? `<br>${V(r.sub)}` : ''}</td>
         <td class="c">${V(r.qty)}${r.qty2 ? `<br>${V(r.qty2)}` : ''}</td><td class="c">${r.what === 'lodging' ? F(`trips.${d.trips.findIndex((x) => x.id === r.trip)}.stay.rate`, r.price, '0', 'nodl num') : F(rateOf[r.what], d.rates?.[r.what === 'fuel' ? 'perKm' : r.what], '0', 'nodl num')}</td>${cell(0, r.kind, r.amount)}</tr>`).join('')
       + (d.extras || []).map((ex, xi) => {
-        const amount = Math.round(num(ex.qty) * num(ex.price) * 100) / 100;
+        const amount = roundBaht(d, num(ex.qty) * num(ex.price));
         return `<tr><td class="c">${V(cleanText(ex.name) ? String(tripRows.length + (d.extras || []).slice(0, xi + 1).filter((e) => cleanText(e.name)).length) : '')}</td>
           <td>${F(`extras.${xi}.name`, ex.name, 'ชื่อรายการ', 'nodl')}<span class="rowtools" contenteditable="false"><select class="kind" data-p="extras.${xi}.kind" aria-label="หมวด">${KINDS.map(([kk, n]) => `<option value="${kk}" ${(ex.kind || 'use') === kk ? 'selected' : ''}>${n}</option>`).join('')}</select>${TOOL(`rmextra:${xi}`, '✕')}</span></td>
           <td class="c">${F(`extras.${xi}.qty`, ex.qty, '0', 'nodl num')} ${F(`extras.${xi}.unit`, ex.unit, 'หน่วย', 'nodl')}</td><td class="c">${F(`extras.${xi}.price`, ex.price, '0', 'nodl num')}</td>${cell(0, ex.kind || 'use', cleanText(ex.name) ? amount : 0)}</tr>`;
