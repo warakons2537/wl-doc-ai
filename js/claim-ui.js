@@ -2,8 +2,8 @@
 import { cleanText } from './thai.js';
 import {
   FUNDS, KINDS, blankTrip, claimFromTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
-  memoAuto, fmtNum, shortDate, pageOrder,
-} from './claim.js?v=5';
+  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num,
+} from './claim.js?v=6';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $$ = (s, r) => [...r.querySelectorAll(s)];
@@ -30,6 +30,28 @@ function personList(base, arr, withPos, addLabel) {
       ${TOOLS(base, i, arr.length)}</div>`).join('')}
     ${BTN(`data-addp="${base}"`, addLabel)}</div>`;
 }
+
+// รถที่ใช้เดินทาง: ผู้ใช้รถ (เลือกจากครูในรายการเดียวกัน) ทะเบียน ระยะทางของแต่ละคัน
+function carUserOptions(x, v) {
+  const names = [...new Set((x.teachers || []).map((t) => cleanText(t.name)).filter(Boolean))];
+  const u = cleanText(v.user); const first = cleanText(x.requester?.name) || names[0] || '';
+  const opts = [['', first ? `${first} (${x.requester ? 'ผู้ขอเบิก' : 'ครูคนแรก'})` : '— เพิ่มครูก่อน —'], ...names.filter((n) => n !== first || n === u).map((n) => [n, n])];
+  if (u && !names.includes(u)) opts.push([u, `${u} (ไม่อยู่ในรายชื่อครู)`]);
+  return opts.map(([k, l]) => `<option value="${esc(k)}" ${u === k ? 'selected' : ''}>${esc(l)}</option>`).join('');
+}
+function carList(d, base, x) {
+  const cars = carsOf(d, x); const n = cars.length;
+  return `<h4>รถที่ใช้เดินทาง</h4>
+    ${cars.map((v, i) => `<div class="group car">
+      <div class="row between"><b>รถคันที่ ${i + 1}</b>${TOOLS(`${base}.vehicles`, i, n)}</div>
+      ${F('ผู้ใช้รถ (ลงชื่อ บก ๑๑๑ และรับเงินค่ารถ)', `<select data-p="${base}.vehicles.${i}.user" data-caruser="${base}">${carUserOptions(x, v)}</select>`)}
+      <div class="grid3">${F('ทะเบียนรถ', I(`${base}.vehicles.${i}.plate`, v.plate, 'เช่น กง 8194'))}${F('จังหวัดของทะเบียน', I(`${base}.vehicles.${i}.province`, v.province))}${F('ระยะทางไป-กลับ (กม.)', I(`${base}.vehicles.${i}.km`, v.km, '', NUM))}</div>
+      ${i === 0 && n > 1 ? BTN(`data-copykm="${base}"`, 'คัดลอกระยะทางนี้ไปทุกคัน', 'small') : ''}
+    </div>`).join('')}
+    ${BTN(`data-addcar="${base}"`, '+ เพิ่มรถ')}
+    <div class="sum-line" data-info="cars:${base}"></div>`;
+}
+const carSum = (cars, perKm) => { const on = cars.filter((v) => num(v.km)); return `รถ ${on.length} คัน · ค่าน้ำมันรวม <b>${fmtNum(on.reduce((a, v) => a + Math.round(num(v.km) * num(perKm) * 100) / 100, 0))}</b> บาท`; };
 
 function memoCard(d, H) {
   const auto = memoAuto(d);
@@ -72,9 +94,8 @@ function projectCard(d) {
     <div class="grid2">${F('งบที่ได้รับจัดสรร (บาท)', I('allocated', d.allocated, '', NUM))}${F('เงินคงเหลือก่อนใช้ครั้งนี้ (บาท)', I('remainingBefore', d.remainingBefore, '', NUM))}</div>
     ${CHK('prefillBudget', d.prefillBudget, 'เติมยอดเงินในหน้าความเห็นของงานแผนงานให้ (เอาออก = เว้นให้เขียนเอง)')}
     <div class="sum-line" data-info="budget"></div>
-    <h4>อัตราและรถที่ใช้</h4>
+    <h4>อัตรา</h4>
     <div class="grid3">${F('เบี้ยเลี้ยงครู/คน/วัน', I('rates.teacher', d.rates?.teacher, '', NUM))}${F('เบี้ยเลี้ยงนักเรียน/คน/วัน', I('rates.student', d.rates?.student, '', NUM))}${F('ค่าน้ำมัน บาท/กม.', I('rates.perKm', d.rates?.perKm, '', NUM))}</div>
-    <div class="grid2">${F('ทะเบียนรถ', I('plate', d.plate, 'เช่น กง 8194'))}${F('จังหวัดของทะเบียน', I('plateProvince', d.plateProvince))}</div>
     ${F('ต้นทาง (สถานที่ออกเดินทาง)', I('fromPlace', d.fromPlace))}
     <div class="grid2">${F('อำเภอ', I('district', d.district))}${F('จังหวัด', I('province', d.province))}</div>
     ${F('สังกัด (ใช้ในหลักฐานการจ่ายเงิน)', I('affiliation', d.affiliation))}
@@ -88,12 +109,13 @@ function tripCard(d) {
     ${F('คำนำหน้าหัวข้อแผนที่', I('mapPrefix', d.mapPrefix))}
     ${trips.map((tr, i) => `<div class="group trip">
       <div class="row between"><b>การเดินทางที่ ${i + 1}</b>${TOOLS('trips', i, trips.length)}</div>
-      <div class="grid2">${F('วันที่เดินทาง', D(`trips.${i}.date`, tr.date))}${F('ระยะทางไป-กลับ (กม.)', I(`trips.${i}.km`, tr.km, '', NUM))}</div>
+      ${F('วันที่เดินทาง', D(`trips.${i}.date`, tr.date))}
       ${F('ชื่อย่อในประมาณการ', I(`trips.${i}.label`, tr.label, 'เช่น คณิตศาสตร์'))}
       ${F('หัวข้อแผนที่/รายการ', I(`trips.${i}.title`, tr.title, 'เช่น รายการการแข่งขันอัจฉริยภาพทางคณิตศาสตร์'))}
       ${F('สถานที่ไป (ชื่อเต็ม)', I(`trips.${i}.venue`, tr.venue, 'เช่น โรงเรียน... อำเภอ... จังหวัด...'))}
       <h4>ครูที่เดินทาง</h4>${personList(`trips.${i}.teachers`, tr.teachers, true, '+ เพิ่มครู')}
       <h4>นักเรียน</h4>${personList(`trips.${i}.students`, tr.students, false, '+ เพิ่มนักเรียน')}
+      ${carList(d, `trips.${i}`, tr)}
       <h4>ภาพแผนที่ระยะทาง</h4>
       ${tr.map?.src ? `<img class="map-thumb" src="${esc(tr.map.src)}" alt="แผนที่ ${i + 1}">` : '<p class="muted small">ยังไม่มีภาพ (ในไฟล์จะเป็นกรอบว่างให้วางภาพเอง)</p>'}
       <div class="row wrap"><label class="btn small"><input type="file" accept="image/*" data-map="${i}" hidden>${tr.map?.src ? 'เปลี่ยนภาพ' : 'เลือกภาพแผนที่'}</label>
@@ -151,7 +173,8 @@ function claimCard(d) {
       <h4>ครู</h4>${personList(`${p}.teachers`, c.teachers, true, '+ เพิ่มครู')}
       <h4>นักเรียน</h4>${personList(`${p}.students`, c.students, false, '+ เพิ่มนักเรียน')}
       <div class="grid3">${F('เบี้ยเลี้ยงครู', I(`${p}.teacherRate`, c.teacherRate, '', NUM))}${F('เบี้ยเลี้ยงนักเรียน', I(`${p}.studentRate`, c.studentRate, '', NUM))}${F('จำนวนวัน', I(`${p}.mealDays`, c.mealDays, '', NUM))}</div>
-      <div class="grid3">${F('ระยะทางไป-กลับ (กม.)', I(`${p}.km`, c.km, '', NUM))}${F('บาท/กม.', I(`${p}.perKm`, c.perKm, '', NUM))}${F('จำนวนคัน', I(`${p}.cars`, c.cars, '', NUM))}</div>
+      ${carList(d, p, c)}
+      ${F('ค่าน้ำมัน บาท/กม.', I(`${p}.perKm`, c.perKm, '', NUM))}
       <div class="grid3">${F('ค่าที่พัก ประเภท', I(`${p}.lodgingType`, c.lodgingType, '-'))}${F('จำนวนวัน', I(`${p}.lodgingDays`, c.lodgingDays, '-', NUM))}${F('รวม (บาท)', I(`${p}.lodgingAmount`, c.lodgingAmount, '-', NUM))}</div>
       <div class="grid2">${F('ค่าใช้จ่ายอื่น', I(`${p}.otherText`, c.otherText, '-'))}${F('จำนวนเงิน (บาท)', I(`${p}.otherAmount`, c.otherAmount, '-', NUM))}</div>
       ${F('หลักฐานการจ่ายที่แนบ (ฉบับ)', I(`${p}.docs`, c.docs, '', NUM))}
@@ -163,8 +186,9 @@ function claimCard(d) {
       ${c.notesAuto ? `<div class="auto-box" data-info="notes:${i}"></div>`
     : T(`${p}.notes`, (c.notes || []).join('\n'), 4, 'หนึ่งบรรทัดต่อหนึ่งข้อ', 'data-lines="1"')}
       <h4>หมายเหตุใน บก ๑๑๑</h4>
-      ${CHK(`${p}.bkNoteAuto`, c.bkNoteAuto, 'ใช้ "ขอเบิกเพียง ... บาท" ตามค่าพาหนะ')}
-      ${c.bkNoteAuto ? '' : I(`${p}.bkNote`, c.bkNote)}
+      ${carsOf(d, c).length > 1 ? '<p class="muted small">ระบบเขียน "ขอเบิกเพียง ... บาท" ตามยอดของรถแต่ละคัน แก้ได้บนหน้า บก ๑๑๑ ของคันนั้น</p>'
+    : `${CHK(`${p}.bkNoteAuto`, c.bkNoteAuto, 'ใช้ "ขอเบิกเพียง ... บาท" ตามค่าพาหนะ')}
+      ${c.bkNoteAuto ? '' : I(`${p}.bkNote`, c.bkNote)}`}
     </div>`;
   }).join('')}
     ${free.length ? `<div class="row wrap"><select id="newclaim">${free.map((tr) => `<option value="${esc(tr.id)}">${esc(`${shortDate(tr.date) || 'ยังไม่ระบุวันที่'} ${cleanText(tr.label)}`)}</option>`).join('')}</select>
@@ -211,7 +235,10 @@ function updateInfo(root, d) {
     set('memo', `<b>เรื่อง</b> ${esc(a.subject)}<br>${a.paras.map((p) => esc(p)).join('<br>')}`);
   }
   set('order', pageOrder(d).map((x) => `<li>${esc(x)}</li>`).join(''));
+  (d.trips || []).forEach((tr, i) => set(`cars:trips.${i}`, carSum(carsOf(d, tr), d.rates?.perKm)));
+  $$('[data-caruser]', root).forEach((el) => { if (el === document.activeElement) return; const x = getPath(d, el.dataset.caruser); const v = getPath(d, el.dataset.p.replace(/\.user$/, '')); if (x && v) el.innerHTML = carUserOptions(x, v); });
   (d.claims || []).forEach((c, i) => {
+    set(`cars:claims.${i}`, carSum(carsOf(d, c), c.perKm));
     const k = claimCalc(d, c);
     set(`claim:${i}`, `รวมเบิก <b>${fmtNum(k.total)}</b> บาท · เบี้ยเลี้ยง ${fmtNum(k.meals)} · ค่าพาหนะ ${fmtNum(k.vehicle)}${k.lodging ? ` · ที่พัก ${fmtNum(k.lodging)}` : ''}${k.other ? ` · อื่น ๆ ${fmtNum(k.other)}` : ''}`);
     if (c.notesAuto) set(`notes:${i}`, claimNotes(d, c).map((x) => esc(x)).join('<br>'));
@@ -230,6 +257,18 @@ function setPath(doc, path, v, asLines) {
   o[last] = asLines ? String(v ?? '').split('\n').map((x) => x.trim()).filter(Boolean) : v;
 }
 const getPath = (doc, path) => path.split('.').reduce((o, x) => (o == null ? o : o[/^\d+$/.test(x) ? +x : x]), doc);
+
+// แก้ชื่อครูที่เป็นผู้ใช้รถ → ชื่อผู้ใช้รถเปลี่ยนตาม
+function followName(doc, path, v) {
+  const m = /^((?:trips|claims)\.\d+)\.teachers\.\d+\.name$/.exec(path); if (!m) return;
+  const was = cleanText(getPath(doc, path)); if (!was) return;
+  carsOf(doc, getPath(doc, m[1])).forEach((c) => { if (cleanText(c.user) === was) c.user = v; });
+}
+// เพิ่ม/ลบรถในชุดเบิก → จำนวนหลักฐานที่แนบ (บก ๑๑๑ คันละใบ) เปลี่ยนตาม
+function carDocs(doc, base, before) {
+  if (!/^claims\./.test(base)) return;
+  const c = getPath(doc, base); c.docs = Math.max(0, num(c.docs) + Math.max(1, c.vehicles.length) - Math.max(1, before));
+}
 
 // ย่อภาพแผนที่ให้ด้านยาวไม่เกิน 1400 px (JPEG) เก็บในเอกสาร
 export async function mapFromFile(file) {
@@ -258,6 +297,7 @@ function bindClaimEditor(root, H) {
       if (nm && !v) { const c = doc.claims[+nm[1]]; c.notes = claimNotes(doc, { ...c, notesAuto: true }); }
       const bm = /^claims\.(\d+)\.bkNoteAuto$/.exec(p);
       if (bm && !v) { const c = doc.claims[+bm[1]]; c.bkNote = bkNote(doc, { ...c, bkNoteAuto: true }); }
+      followName(doc, p, v);
       setPath(doc, p, v, !!el.dataset.lines);
       if (STRUCT.test(p)) { redraw(); return; }
       H.changed(); updateInfo(root, doc);
@@ -269,7 +309,7 @@ function bindClaimEditor(root, H) {
       const p = H.findPerson(el.value); if (!p) return;
       const pos = el.parentElement.querySelector('.p-pos');
       if (pos && !pos.value.trim()) { pos.value = p.tablePosition || ''; setPath(d(), pos.dataset.p, pos.value); }
-      el.value = p.name; setPath(d(), el.dataset.p, p.name); H.changed(); updateInfo(root, d());
+      el.value = p.name; followName(d(), el.dataset.p, p.name); setPath(d(), el.dataset.p, p.name); H.changed(); updateInfo(root, d());
     });
   });
   const cs = root.querySelector('#csigner');
@@ -278,6 +318,16 @@ function bindClaimEditor(root, H) {
     d().signer = { name: p.name, position: [p.signPosition] }; redraw();
   };
   $$('[data-addp]', root).forEach((b) => { b.onclick = () => { const arr = getPath(d(), b.dataset.addp) || []; arr.push(/students$/.test(b.dataset.addp) ? { name: '' } : { name: '', position: '' }); setPath(d(), b.dataset.addp, arr); redraw(); }; });
+  $$('[data-addcar]', root).forEach((b) => {
+    b.onclick = () => {
+      const x = getPath(d(), b.dataset.addcar); const n = (x.vehicles ||= carsOf(d(), x)).length;
+      // ผู้ใช้รถคันใหม่: ครูคนถัดไปที่ยังไม่มีรถ
+      const first = cleanText(x.requester?.name || x.teachers?.[0]?.name); const used = x.vehicles.map((v) => cleanText(v.user) || first);
+      const next = n ? (x.teachers || []).map((t) => cleanText(t.name)).find((s) => s && !used.includes(s)) : '';
+      x.vehicles.push({ ...blankCar(), user: next || '' }); carDocs(d(), b.dataset.addcar, n); redraw();
+    };
+  });
+  $$('[data-copykm]', root).forEach((b) => { b.onclick = () => { const v = getPath(d(), b.dataset.copykm).vehicles; v.forEach((x) => { x.km = v[0].km; }); redraw(); }; });
   $$('[data-addline]', root).forEach((b) => { b.onclick = () => { d()[b.dataset.addline].push(''); redraw(); }; });
   $$('[data-addtrip]', root).forEach((b) => { b.onclick = () => { (d().trips ||= []).push(blankTrip(d())); redraw(); }; });
   $$('[data-addextra]', root).forEach((b) => { b.onclick = () => { (d().extras ||= []).push({ name: '', qty: '', unit: '', price: '', kind: 'use' }); redraw(); }; });
@@ -305,11 +355,12 @@ function bindClaimEditor(root, H) {
     b.onclick = () => {
       const [path, at] = b.dataset.rm.split(':'); const arr = getPath(d(), path); const i = +at; if (!arr) return;
       const v = arr[i];
-      const empty = typeof v === 'string' ? !v.trim() : (v && 'name' in v && !('id' in v)) ? !cleanText(v.name) : false;
+      const empty = typeof v === 'string' ? !v.trim() : (v && 'plate' in v) ? !cleanText(v.plate) && !cleanText(v.km) : (v && 'name' in v && !('id' in v)) ? !cleanText(v.name) : false;
       const msg = path === 'trips' ? 'ลบการเดินทางนี้? (ชุดเบิกที่สร้างจากการเดินทางนี้ยังอยู่ ลบเองได้)' : path === 'claims' ? 'ลบชุดเบิกนี้ทั้งชุด?' : 'ลบรายการนี้?';
       if (!empty && !H.confirm(msg)) return;
       H.pushUndo(); arr.splice(i, 1);
       if (path === 'paras' && !arr.length) arr.push('');
+      if (/\.vehicles$/.test(path)) carDocs(d(), path.replace(/\.vehicles$/, ''), arr.length + 1);
       redraw();
     };
   });

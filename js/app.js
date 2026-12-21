@@ -5,10 +5,10 @@ import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView } from './claim.js?v=5';
-import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=5';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles } from './claim.js?v=6';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=6';
 import * as P from './paper.js?v=4';
-import * as CP from './claim-paper.js?v=3';
+import * as CP from './claim-paper.js?v=4';
 import * as NB from './nobreak.js?v=2';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -507,6 +507,7 @@ function openDoc(doc, id) {
   S.doc = doc; S.docId = id; S.undo = []; S.saveState = id ? 'saved' : ''; S.tab = 'edit'; S.view = 'editor';
   S.drafted = !!S.justDrafted; S.justDrafted = false; S.range = null; S.rangeEl = null; S.curItem = null;
   if (!S.doc.signer) S.doc.signer = { name: '', position: [] };
+  if (S.doc.type === 'claim') ensureVehicles(S.doc);      // เอกสารเก่าที่มีทะเบียนรถช่องเดียว
   pushNav('editor', id);
   openPaper(id);
 }
@@ -641,7 +642,7 @@ function claimStats() {
   const sw = $('#sbwords'); if (sw) sw.textContent = S.doc.parts !== 'b' ? `ประมาณการ ${fmtNum(estimateTotal(S.doc))} บาท` : '';
 }
 // ---------- แผงข้าง: สรุปยอด สารบัญหน้า ปุ่มข้อมูล ----------
-const CDLG = [['project', '📋', 'โครงการ/งบ', 'ข้อมูลโครงการ งบประมาณ อัตราเบี้ยเลี้ยง ค่าน้ำมัน และรถ'], ['trips', '🚗', 'การเดินทาง', 'วันที่ สถานที่ ระยะทาง ครู นักเรียน ภาพแผนที่'],
+const CDLG = [['project', '📋', 'โครงการ/งบ', 'ข้อมูลโครงการ งบประมาณ อัตราเบี้ยเลี้ยง และค่าน้ำมัน'], ['trips', '🚗', 'การเดินทาง', 'วันที่ สถานที่ ระยะทาง ครู นักเรียน ภาพแผนที่'],
   ['claims', '🧾', 'ชุดเบิก', 'สร้าง/แก้ชุดเบิกค่าเดินทาง รายชื่อ อัตรา'], ['signers', '✍', 'ผู้ลงนาม', 'ผู้ลงความเห็นและผู้อนุมัติ']];
 function claimSideHtml() {
   const wide = window.matchMedia('(min-width: 901px)').matches;
@@ -772,7 +773,7 @@ function claimDateDialog(path) {
 }
 // หน้าต่างข้อมูลที่ไม่ได้อยู่บนกระดาษตรง ๆ (รายชื่อในการเดินทาง ทะเบียนรถ อัตรา ชุดเบิก) ใช้การ์ดเดิมของ claim-ui
 function claimDialog(kind) {
-  const title = { project: 'โครงการ งบประมาณ อัตรา และรถ', trips: 'การเดินทาง', claims: 'ชุดเบิกค่าเดินทาง', signers: 'ผู้ลงความเห็นและผู้อนุมัติ' }[kind] || 'ข้อมูล';
+  const title = { project: 'โครงการ งบประมาณ และอัตรา', trips: 'การเดินทาง', claims: 'ชุดเบิกค่าเดินทาง', signers: 'ผู้ลงความเห็นและผู้อนุมัติ' }[kind] || 'ข้อมูล';
   $('#sheet').innerHTML = `<div class="sheet-bg" id="sbg"></div><div class="sheet wide cdlg" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
     <div class="row between cdlg-h"><h3>${esc(title)}</h3><button class="btn primary small" type="button" id="sclose">เสร็จ</button></div><div id="cdlg" class="editor-cards"></div></div>`;
   const snap = JSON.stringify(S.doc); let dirty = false;

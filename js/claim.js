@@ -114,7 +114,7 @@ export function blankClaim(ctx, people = []) {
     refOrg: '', refShort: '', refNo: '', refDate: '',
     fund: 'subsidy', fundOther: '', allocated: '', remainingBefore: '', prefillBudget: true,
     // ค่าใช้จ่าย
-    rates: { teacher: 100, student: 50, perKm: 4 }, plate: '', plateProvince: '',
+    rates: { teacher: 100, student: 50, perKm: 4 },
     fromPlace: school, district: '', province: '', affiliation: '',
     trips: [], extras: [], mapPrefix: 'ระยะทางไปสถานที่แข่งขัน',
     signers: {
@@ -130,8 +130,30 @@ export function blankClaim(ctx, people = []) {
 
 export function blankTrip(doc) {
   const me = doc.signer?.name ? [{ name: doc.signer.name, position: (doc.signer.position || [])[0] || '' }] : [];
-  return { id: uid(), date: '', label: '', title: '', venue: '', km: '', teachers: me, students: [], map: null };
+  // รถ: ใช้คันเดิมของการเดินทางก่อนหน้า (ไม่คัดระยะทาง)
+  const prev = (doc.trips || [])[(doc.trips || []).length - 1];
+  const vehicles = prev && carsOf(doc, prev).length ? carsOf(doc, prev).map((v) => ({ user: me.some((x) => nm(x.name) === nm(v.user)) ? v.user : '', plate: v.plate, province: v.province, km: '' })) : [blankCar()];
+  return { id: uid(), date: '', label: '', title: '', venue: '', vehicles, teachers: me, students: [], map: null };
 }
+
+// ================================================================== รถที่ใช้เดินทาง (หลายคันได้)
+// vehicles: [{ user: ชื่อผู้ใช้รถ ('' = ผู้ขอเบิก/ครูคนแรก), plate, province, km: ระยะทางไป-กลับ, note?: หมายเหตุ บก ๑๑๑ ที่พิมพ์เอง }]
+export const blankCar = () => ({ user: '', plate: '', province: '', km: '' });
+// x = การเดินทางหรือชุดเบิก · เอกสารเก่า (ก่อนมี vehicles) ใช้ทะเบียนของทั้งชุดกับ km/cars เดิม
+export function carsOf(doc, x) {
+  if (Array.isArray(x?.vehicles)) return x.vehicles;
+  const n = x?.cars === undefined ? 1 : Math.min(20, Math.max(0, Math.floor(num(x.cars))));
+  return Array.from({ length: n }, (_, i) => ({ user: '', plate: i ? '' : doc.plate || '', province: i ? '' : doc.plateProvince || '', km: x?.km ?? '' }));
+}
+// แปลงเอกสารเก่าเป็นแบบ vehicles (เรียกตอนเปิดเอกสาร)
+export function ensureVehicles(doc) {
+  [doc.trips, doc.claims].filter(Array.isArray).forEach((arr) => arr.forEach((x) => {
+    if (Array.isArray(x.vehicles)) return;
+    x.vehicles = carsOf(doc, x); delete x.km; delete x.cars;
+  }));
+  return doc;
+}
+const sameCars = (a, b) => JSON.stringify(a.map((v) => [bare(v.user), nm(v.plate), nm(v.province), num(v.km)])) === JSON.stringify(b.map((v) => [bare(v.user), nm(v.plate), nm(v.province), num(v.km)]));
 
 // ชุดเบิกค่าเดินทางของการเดินทาง ๑ ครั้ง: คัดลอกข้อมูลจากช่วงขออนุมัติมาให้แก้ต่อได้
 export function claimFromTrip(doc, trip, old = {}) {
@@ -147,13 +169,14 @@ export function claimFromTrip(doc, trip, old = {}) {
     forWhom: (trip.teachers?.length || 0) + (trip.students?.length || 0) > 1 ? 'group' : 'self',
     mission: [doc.purpose ? cleanText(doc.purpose).replace(/^การ/, '') : '', cleanText(doc.eventName), cleanText(trip.title)].filter(Boolean).join(' '),
     toPlace: old.toPlace || cleanText(trip.venue), toPlaceFull: cleanText(trip.venue),
-    km: trip.km, perKm: r.perKm ?? 4, cars: old.cars || 1,
+    vehicles: carsOf(doc, trip).map((v) => ({ user: v.user || '', plate: v.plate || '', province: v.province || '', km: v.km ?? '' })), perKm: r.perKm ?? 4,
     teachers: (trip.teachers || []).map((x) => ({ name: x.name, position: x.position })),
     students: (trip.students || []).map((x) => ({ name: x.name })),
     teacherRate: r.teacher ?? 100, studentRate: r.student ?? 50, mealDays: old.mealDays || 1,
     lodgingType: old.lodgingType || '', lodgingDays: old.lodgingDays || '', lodgingAmount: old.lodgingAmount || '',
     otherText: old.otherText || '', otherAmount: old.otherAmount || '',
-    docs: old.docs || 3,
+    // หลักฐานที่แนบ: เพิ่ม บก ๑๑๑ ตามจำนวนรถที่เกินคันแรก
+    docs: (num(old.docs) || 3) + Math.max(1, carsOf(doc, trip).length) - (old.id ? Math.max(1, carsOf(doc, old).length) : 1),
     loanNo: old.loanNo || '-', loanDate: old.loanDate || '-', loanName: old.loanName || '-', loanAmount: old.loanAmount || '-',
     notes: [], notesAuto: true, bkNote: '', bkNoteAuto: true,
   };
@@ -161,8 +184,7 @@ export function claimFromTrip(doc, trip, old = {}) {
 }
 
 // ================================================================== คำนวณ
-const plateText = (doc) => cleanText(doc.plate);
-const plateFull = (doc) => [cleanText(doc.plate), cleanText(doc.plateProvince)].filter(Boolean).join(' ');
+const plateFull = (v) => [cleanText(v?.plate), cleanText(v?.province)].filter(Boolean).join(' ');
 export const fundName = (doc) => (doc.fund === 'other' ? cleanText(doc.fundOther) : (FUNDS.find((f) => f[0] === doc.fund) || FUNDS[0])[2]);
 
 // แถวประมาณการ: ต่อการเดินทาง = ค่าเบี้ยเลี้ยงครู · นักเรียน · ค่าน้ำมันรถ แล้วตามด้วยรายการอื่น
@@ -176,7 +198,7 @@ export function estimateRows(doc) {
     const tag = `(${[lb, sd].filter(Boolean).join(' ')})`;
     if (nT) rows.push({ trip: tr.id, what: 'teacher', name: 'ค่าเบี้ยเลี้ยงครู', sub: tag, qty: `${nT} คน`, price: num(r.teacher), amount: nT * num(r.teacher), kind: 'use' });
     if (nS) rows.push({ trip: tr.id, what: 'student', name: 'ค่าเบี้ยเลี้ยงนักเรียน', sub: tag, qty: `${nS} คน`, price: num(r.student), amount: nS * num(r.student), kind: 'use' });
-    if (num(tr.km)) rows.push({ trip: tr.id, what: 'fuel', name: `ค่าน้ำมันรถ ${plateText(doc)}`.trim(), sub: sd ? `(${sd})` : '', qty: `${fmtNum(num(tr.km))} กม.`, qty2: '(ไป-กลับ)', price: num(r.perKm), amount: Math.round(num(tr.km) * num(r.perKm) * 100) / 100, kind: 'use' });
+    carsOf(doc, tr).filter((v) => num(v.km)).forEach((v) => rows.push({ trip: tr.id, what: 'fuel', name: `ค่าน้ำมันรถ ${cleanText(v.plate)}`.trim(), sub: sd ? `(${sd})` : '', qty: `${fmtNum(num(v.km))} กม.`, qty2: '(ไป-กลับ)', price: num(r.perKm), amount: Math.round(num(v.km) * num(r.perKm) * 100) / 100, kind: 'use' }));
   });
   (doc.extras || []).filter((x) => cleanText(x.name)).forEach((x) => {
     const q = num(x.qty); const p = num(x.price);
@@ -186,6 +208,24 @@ export function estimateRows(doc) {
 }
 export const estimateTotal = (doc) => Math.round(estimateRows(doc).reduce((a, x) => a + x.amount, 0) * 100) / 100;
 export const remainingAfter = (doc) => Math.round((num(doc.remainingBefore) - estimateTotal(doc)) * 100) / 100;
+
+// ประโยคขออนุญาตใช้รถยนต์ส่วนตัวในบันทึก (รถคันเดียวกันหลายวันนับครั้งเดียว)
+function carRequest(doc) {
+  const seen = new Set(); const cars = []; let group = false;
+  (doc.trips || []).forEach((tr) => {
+    const T = people(tr.teachers); if (T.length + people(tr.students).length > 1) group = true;
+    carsOf(doc, tr).filter((v) => num(v.km)).forEach((v, i) => {
+      const key = plateFull(v) || `?${i}`; if (seen.has(key)) return;
+      seen.add(key); cars.push({ plate: plateFull(v), user: nm(v.user || T[0]?.name) });
+    });
+  });
+  if (!cars.length) return '';
+  const head = `ในการเดินทางไปราชการครั้งนี้ ข้าพเจ้า${group ? 'และคณะ' : ''}ขออนุญาตใช้รถยนต์ส่วนตัว`;
+  if (cars.length === 1) return `${head}${cars[0].plate ? ` หมายเลขทะเบียน ${cars[0].plate}` : ''}`;
+  const list = cars.filter((v) => v.plate).map((v) => `หมายเลขทะเบียน ${v.plate}${v.user ? ` (${v.user})` : ''}`);
+  if (list.length > 1) list[list.length - 1] = `และ${list[list.length - 1]}`;
+  return `${head} จำนวน ${cars.length} คัน${list.length ? ` ได้แก่ ${list.join(' ')}` : ''}`;
+}
 
 // ข้อความบันทึกข้อความอัตโนมัติ
 export function memoAuto(doc) {
@@ -205,7 +245,7 @@ export function memoAuto(doc) {
     `จึงมีความประสงค์ขออนุมัติใช้เงินจาก${fundName(doc)} จำนวน ${fmtNum(total)} บาท (${bahtText(total)})`,
   ].filter(Boolean).join(' ');
   const p2 = `เมื่อใช้ครั้งนี้แล้ว${projY ? `โครงการ${projY} ` : ''}เหลือเงินจำนวน ${fmtNum(rem)} บาท (${bahtText(rem)})`;
-  return { subject, paras: [p1, p2] };
+  return { subject, paras: [p1, carRequest(doc), p2].filter(Boolean) };
 }
 export const memoView = (doc) => (doc.memoAuto ? { ...doc, ...memoAuto(doc) } : doc);
 
@@ -214,24 +254,32 @@ export function claimCalc(doc, c) {
   const T = people(c.teachers); const St = people(c.students);
   const tr = num(c.teacherRate); const sr = num(c.studentRate); const days = num(c.mealDays) || 0;
   const meals = (T.length * tr + St.length * sr) * days;
-  const perCar = Math.round(num(c.km) * num(c.perKm) * 100) / 100;
-  const vehicle = perCar * (num(c.cars) || 0);
+  // รถแต่ละคัน (เฉพาะคันที่มีระยะทาง) · idx = ลำดับใน vehicles
+  const all = carsOf(doc, c);
+  const cars = all.map((v, idx) => {
+    const amount = Math.round(num(v.km) * num(c.perKm) * 100) / 100; const legKm = num(v.km) / 2;
+    const leg = Math.round(legKm * num(c.perKm) * 100) / 100;
+    const user = nm(v.user) ? T.find((x) => nm(x.name) === nm(v.user)) || { name: v.user, position: '' } : c.requester || {};
+    return { idx, plate: plateFull(v), user: { name: nm(user.name), position: nm(user.position) }, km: num(v.km), amount, legKm, leg, legBack: Math.round((amount - leg) * 100) / 100 };
+  }).filter((v) => v.amount);
+  const sameKm = cars.every((v) => v.km === cars[0].km);
+  const perCar = cars.length && sameKm ? cars[0].amount : 0;     // ระยะทางไม่เท่ากัน = ไม่มียอด "คันละ"
+  const vehicle = Math.round(cars.reduce((a, v) => a + v.amount, 0) * 100) / 100;
   const lodging = num(c.lodgingAmount); const other = num(c.otherAmount);
   const total = Math.round((meals + vehicle + lodging + other) * 100) / 100;
   const mealType = [T.length ? `ครู ${T.length} คน ${fmtNum(tr)} บ.` : '', St.length ? `นร. ${St.length} คน ${fmtNum(sr)} บ.` : ''].filter(Boolean).join(' ');
-  // หลักฐานการจ่าย: ค่าพาหนะ ค่าที่พัก ค่าใช้จ่ายอื่น อยู่ในแถวผู้ขอเบิก (คนแรก)
+  // หลักฐานการจ่าย: ค่าที่พัก ค่าใช้จ่ายอื่น อยู่ในแถวผู้ขอเบิก (คนแรก) · ค่าพาหนะอยู่แถวผู้ใช้รถแต่ละคัน
   const reqName = nm(c.requester?.name || T[0]?.name);
   let reqIdx = T.findIndex((x) => nm(x.name) === reqName); if (reqIdx < 0) reqIdx = 0;
+  const carRow = cars.map((v) => { const i = T.findIndex((x) => nm(x.name) === v.user.name); return i < 0 ? reqIdx : i; });
   const tRows = T.map((x, i) => {
-    const r = { name: nm(x.name), position: nm(x.position), meal: tr * days, lodging: i === reqIdx ? lodging : 0, vehicle: i === reqIdx ? vehicle : 0, other: i === reqIdx ? other : 0 };
+    const r = { name: nm(x.name), position: nm(x.position), meal: tr * days, lodging: i === reqIdx ? lodging : 0, vehicle: cars.reduce((a, v, j) => a + (carRow[j] === i ? v.amount : 0), 0), other: i === reqIdx ? other : 0 };
     r.total = r.meal + r.lodging + r.vehicle + r.other; return r;
   });
   const sRows = St.map((x) => ({ name: nm(x.name), position: 'นักเรียน', meal: sr * days, lodging: 0, vehicle: 0, other: 0, total: sr * days }));
   const sum = (rows, k) => rows.reduce((a, x) => a + x[k], 0);
-  const legKm = num(c.km) / 2;
-  const leg = Math.round(legKm * num(c.perKm) * 100) / 100;
   const dur = duration(c);
-  return { T, St, meals, perCar, vehicle, lodging, other, total, mealType, tRows, sRows, sum, legKm, leg, dur };
+  return { T, St, meals, cars, sameKm, perCar, vehicle, lodging, other, total, mealType, tRows, sRows, sum, dur };
 }
 export function claimNotes(doc, c) {
   if (!c.notesAuto) return (c.notes || []);
@@ -239,11 +287,20 @@ export function claimNotes(doc, c) {
   const place = c.departFrom === 'home' ? 'บ้านพัก' : 'โรงเรียน'; const back = c.returnTo === 'home' ? 'บ้านพัก' : 'โรงเรียน';
   const sameDay = c.departDate === c.returnDate;
   const n1 = `ออกจาก${place} วันที่ ${fullDate(c.departDate)} เวลา ${cleanText(c.departTime)} น. กลับถึง${back}${sameDay ? '' : ` วันที่ ${fullDate(c.returnDate)}`} เวลา ${cleanText(c.returnTime)} น.${k.dur ? ` รวม ${k.dur.days ? `${k.dur.days} วัน ` : ''}${k.dur.hours} ชั่วโมง` : ''}`;
-  const n2 = k.vehicle ? `ใช้รถยนต์ส่วนตัว หมายเลขทะเบียน ${plateFull(doc)} ระยะทางไป-กลับ ${fmtNum(num(c.km))} กิโลเมตร รายละเอียดตามแนบ บก ๑๑๑` : '';
+  const n2 = !k.vehicle ? '' : k.cars.length === 1
+    ? `ใช้รถยนต์ส่วนตัว หมายเลขทะเบียน ${k.cars[0].plate} ระยะทางไป-กลับ ${fmtNum(k.cars[0].km)} กิโลเมตร รายละเอียดตามแนบ บก ๑๑๑`
+    : `ใช้รถยนต์ส่วนตัว จำนวน ${k.cars.length} คัน ${k.cars.map((v, i) => `(${i + 1}) หมายเลขทะเบียน ${v.plate} ${v.user.name} ระยะทางไป-กลับ ${fmtNum(v.km)} กิโลเมตร`).join(' ')} รายละเอียดตามแนบ บก ๑๑๑`;
   const n3 = cleanText(doc.refNo) ? `ตามหนังสือ ${cleanText(doc.refShort) || cleanText(doc.refOrg)} ที่ ${cleanText(doc.refNo)}${doc.refDate ? ` ลงวันที่ ${fullDate(doc.refDate)}` : ''}` : '';
   return [n1, n2, n3].filter(Boolean).map((x, i) => `${i + 1}. ${x}`);
 }
-export const bkNote = (doc, c) => (c.bkNoteAuto ? `ขอเบิกเพียง ${fmtNum(claimCalc(doc, c).vehicle)} บาท` : cleanText(c.bkNote));
+// หมายเหตุ บก ๑๑๑ ของรถแต่ละคัน (car จาก claimCalc) · ข้อความที่พิมพ์เองของคันแรกอยู่ที่ c.bkNote คันอื่นอยู่ที่ vehicles[].note
+export function bkNote(doc, c, car = claimCalc(doc, c).cars[0]) {
+  const own = (c.vehicles || [])[car?.idx]?.note;
+  if (own !== undefined) return cleanText(own);
+  return c.bkNoteAuto || car?.idx ? `ขอเบิกเพียง ${fmtNum(car?.amount)} บาท` : cleanText(c.bkNote);
+}
+// ชื่อหน้า บก ๑๑๑: มีหลายคันให้บอกว่าคันที่เท่าไร
+export const bkLabel = (k, i, date) => `บก ๑๑๑ (${date})${k.cars.length > 1 ? ` คันที่ ${i + 1}` : ''}`;
 const tripOf = (doc, c) => (doc.trips || []).find((x) => x.id === c.tripId) || null;
 
 // ลำดับหน้าในไฟล์ที่จะได้ (ใช้แสดงในหน้าตรวจ)
@@ -258,7 +315,7 @@ export function pageOrder(doc) {
     const d = shortDate(c.departDate);
     const k = claimCalc(doc, c);
     out.push(`แบบ ๘๗๐๘ ส่วนที่ ๑ หน้า ๑ (${d})`, `แบบ ๘๗๐๘ ส่วนที่ ๑ หน้า ๒ (${d})`);
-    if (k.vehicle) out.push(`บก ๑๑๑ (${d})`);
+    k.cars.forEach((v, i) => out.push(bkLabel(k, i, d)));
     out.push(`หลักฐานการจ่ายเงิน ครู (${d})`);
     if (k.sRows.length) out.push(`หลักฐานการจ่ายเงิน นักเรียน (${d})`);
   });
@@ -567,7 +624,7 @@ function form8708(doc, c, X) {
   out.push(fill(['ค่าเบี้ยเลี้ยงเดินทางประเภท', { v: k.mealType || '-', to: 5800 }, 'จำนวน', { v: String(num(c.mealDays) || '-'), to: 7100, raw: true }, 'วัน รวม', { v: dash(k.meals), to: 8650, raw: true }, 'บาท'], X));
   out.push(fill(['ค่าเช่าที่พักประเภท', { v: cleanText(c.lodgingType) || '-', to: 5800 }, 'จำนวน', { v: cleanText(String(c.lodgingDays || '')) || '-', to: 7100, raw: true }, 'วัน รวม', { v: dash(k.lodging), to: 8650, raw: true }, 'บาท'], X));
   out.push(fill(['ค่าพาหนะ จาก', { v: school }, 'ถึง', { v: c.toPlace, to: 9071 }], X));
-  out.push(fill(['ระยะทางไป-กลับ', { v: fmtNum(num(c.km)), to: 2700, raw: true }, 'กิโลเมตร จำนวน', { v: String(num(c.cars) || '-'), to: 4950, raw: true }, 'คัน คันละ', { v: dash(k.perCar), to: 6650, raw: true }, 'บาท', { tab: 7100 }, 'รวม', { v: dash(k.vehicle), to: 8650, raw: true }, 'บาท'], X));
+  out.push(fill(['ระยะทางไป-กลับ', { v: k.cars.length && k.sameKm ? fmtNum(k.cars[0].km) : '-', to: 2700, raw: true }, 'กิโลเมตร จำนวน', { v: String(k.cars.length || '-'), to: 4950, raw: true }, 'คัน คันละ', { v: dash(k.perCar), to: 6650, raw: true }, 'บาท', { tab: 7100 }, 'รวม', { v: dash(k.vehicle), to: 8650, raw: true }, 'บาท'], X));
   out.push(fill(['ค่าใช้จ่ายอื่น', { v: cleanText(c.otherText) || '-', to: 7100 }, 'รวม', { v: dash(k.other), to: 8650, raw: true }, 'บาท'], X));
   out.push(fill(['รวมทั้งสิ้น', { v: fmtNum(k.total), to: 8650, raw: true }, 'บาท'], X, { left: 6100 }));
   out.push(fill(['จำนวนเงิน (ตัวอักษร)', { v: `(${bahtText(k.total)})`, to: 9071 }], X));
@@ -614,15 +671,14 @@ function form8708(doc, c, X) {
 
 // ================================================================== บก ๑๑๑
 const BK_COLS = [1417, 5273, 907, 283, 1191];
-function formBk111(doc, c, X) {
-  const k = claimCalc(doc, c);
+function formBk111(doc, c, X, car) {        // รถ ๑ คัน = ๑ ใบ ผู้ใช้รถเป็นผู้รับรองและลงชื่อ
   const p = dp(c.date) || {};
   const school = cleanText(doc.fromPlace);
   const where = [school, cleanText(doc.district) ? `อำเภอ${cleanText(doc.district)}` : '', cleanText(doc.province) ? `จังหวัด${cleanText(doc.province)}` : ''];
   const venue = cleanText(c.toPlaceFull) || cleanText(c.toPlace);
   const legs = [
-    { name: 'เที่ยวไป', date: c.departDate, from: [where[0], `${where[1]} ${where[2]}`.trim()], to: venue },
-    { name: 'เที่ยวกลับ', date: c.returnDate, from: [venue], to: [where[0], `${where[1]} ${where[2]}`.trim()] },
+    { name: 'เที่ยวไป', amount: car.leg, date: c.departDate, from: [where[0], `${where[1]} ${where[2]}`.trim()], to: venue },
+    { name: 'เที่ยวกลับ', amount: car.legBack, date: c.returnDate, from: [venue], to: [where[0], `${where[1]} ${where[2]}`.trim()] },
   ];
   const nb = '<w:top w:val="nil"/><w:bottom w:val="nil"/>';
   const out = [
@@ -633,32 +689,32 @@ function formBk111(doc, c, X) {
   ];
   const h = (s) => P(R(X.fix(s), { b: true }), { jc: 'center' });
   const head = { header: true, h: 520, cells: [C(h('วัน เดือน ปี'), { vAlign: 'center' }), C(h('รายละเอียดรายจ่าย'), { vAlign: 'center' }), C(h('จำนวนเงิน'), { span: 2, vAlign: 'center' }), C(h('หมายเหตุ'), { vAlign: 'center' })] };
-  const note = bkNote(doc, c);
+  const note = bkNote(doc, c, car);
   const legRows = legs.map((g, i) => {
     const det = [
       `${i + 1}. ค่าชดเชยน้ำมันรถยนต์ส่วนตัวในการเดินทางไปราชการ`,
-      `หมายเลขทะเบียน ${plateFull(doc)}`,
+      `หมายเลขทะเบียน ${car.plate}`,
       ...g.from.map((x, j) => (j === 0 ? `ออกจาก${x}` : x)),
       ...[].concat(g.to).filter(Boolean).map((x, j) => (j === 0 ? `ถึง${x}` : x)),
-      `ระยะทาง ${fmtNum(k.legKm)} กิโลเมตร กิโลเมตรละ ${fmtNum(num(c.perKm))} บาท เป็นเงิน`,
+      `ระยะทาง ${fmtNum(car.legKm)} กิโลเมตร กิโลเมตรละ ${fmtNum(num(c.perKm))} บาท เป็นเงิน`,
     ].map((s, j) => P(brJoin(wrapLines(X.fix(s), (BK_COLS[1] - 114 - (j ? 284 : 0)) * 0.95, (BK_COLS[1] - 114 - (j ? 284 : 0)) * 0.95)), { left: j ? 284 : 0, before: j === 0 ? 240 : 0 })).join('');
     const noteP = i === legs.length - 1 && note ? note.split(/(?<=เพียง) /).map((s) => P(R(X.fix(s)), { jc: 'center', before: 240 })).join('') : P();
     return { cells: [
       C(P(R(g.name), { before: 240 }) + P(R(X.raw(shortDate(g.date))))),
-      C(det), C(P(R(X.raw(fmtNum(k.leg))), { jc: 'center' }), { vAlign: 'bottom' }), C(P()), C(noteP),
+      C(det), C(P(R(X.raw(fmtNum(g.amount))), { jc: 'center' }), { vAlign: 'bottom' }), C(P()), C(noteP),
     ].map((x) => ({ ...x, borders: nb })) };
   });
   const filler = { h: 1400, cells: [C(P()), C(P()), C(P()), C(P()), C(P())].map((x) => ({ ...x, borders: nb })) };
   const foot = { cells: [
     C(P(R('รวมเงินทั้งสิ้น', { b: true }), { jc: 'center' })),
-    C(P(R(X.raw(`(ตัวอักษร)${bahtText(k.vehicle)}`)) + DTAB, { tabs: [['left', BK_COLS[1] - 154]] })),
-    C(P(R(X.raw(fmtNum(k.vehicle))), { jc: 'center' })), C(P()), C(P()),
+    C(P(R(X.raw(`(ตัวอักษร)${bahtText(car.amount)}`)) + DTAB, { tabs: [['left', BK_COLS[1] - 154]] })),
+    C(P(R(X.raw(fmtNum(car.amount))), { jc: 'center' })), C(P()), C(P()),
   ] };
   out.push(table(BK_COLS, [head, ...legRows, filler, foot], { mar: 57 }));
-  out.push(P(R('ข้าพเจ้า') + R(` ${X.fix(nm(c.requester?.name))} `, { u: 'dotted' }) + R('ตำแหน่ง') + R(` ${X.fix(nm(c.requester?.position))} `, { u: 'dotted' }) + R(X.fix(school)), { first: 1417, before: 360, keepNext: true }));
+  out.push(P(R('ข้าพเจ้า') + R(` ${X.fix(car.user.name)} `, { u: 'dotted' }) + R('ตำแหน่ง') + R(` ${X.fix(car.user.position)} `, { u: 'dotted' }) + R(X.fix(school)), { first: 1417, before: 360, keepNext: true }));
   out.push(P(R('ขอรับรองว่ารายจ่ายข้างต้นนี้ ไม่อาจเรียกใบเสร็จรับเงินจากผู้รับได้'), { keepNext: true }));
   out.push(P(R('และข้าพเจ้าได้จ่ายไปในงานของราชการโดยแท้')));
-  out.push(signLines(X, { name: c.requester?.name, tail: 'ผู้ขอรับเงิน', left: 3402, gap: 2, date: `วันที่ ${fullDate(c.date)}` }));
+  out.push(signLines(X, { name: car.user.name, tail: 'ผู้ขอรับเงิน', left: 3402, gap: 2, date: `วันที่ ${fullDate(c.date)}` }));
   return out.join('');
 }
 
@@ -713,7 +769,7 @@ function sections(doc, X, media) {
   if (B) (doc.claims || []).forEach((c) => {
     const k = claimCalc(doc, c);
     secs.push({ xml: form8708(doc, c, X), sect: sect({ hdr: 'num', titlePg: true, start: 1 }) });
-    if (k.vehicle) secs.push({ xml: formBk111(doc, c, X), sect: sect({}) });
+    k.cars.forEach((v) => secs.push({ xml: formBk111(doc, c, X, v), sect: sect({}) }));
     secs.push({ xml: evidencePage(doc, c, X, false) + (k.sRows.length ? evidencePage(doc, c, X, true) : ''), sect: sect({ land: true }) });
   });
   return secs;
@@ -786,6 +842,19 @@ function editDist(a, b) {
 }
 const sameSet = (a, b) => { const x = a.map(bare).sort().join('|'); const y = b.map(bare).sort().join('|'); return x === y; };
 
+function checkCars(n, cars, teachers, W, main = teachers[0]?.name) {
+  const many = cars.length > 1; const at = (i) => (many ? `${n} รถคันที่ ${i + 1}` : n);
+  const users = new Set(); const plates = new Set();
+  cars.forEach((v, i) => {
+    if (many && !num(v.km)) W(`${at(i)}: ยังไม่ได้ระบุระยะทาง (คันนี้จะไม่อยู่ในเอกสาร)`);
+    if (num(v.km) && !cleanText(v.plate)) W(`${at(i)}: ยังไม่ได้กรอกทะเบียนรถ (ใช้ใน บก ๑๑๑ และหมายเหตุ)`);
+    if (nm(v.user) && !teachers.some((x) => nm(x.name) === nm(v.user))) W(`${at(i)}: ผู้ใช้รถ "${nm(v.user)}" ไม่อยู่ในรายชื่อครูที่เดินทาง`);
+    const u = nm(v.user || main); const p = nm(v.plate);
+    if (u && users.has(u)) W(`${at(i)}: ผู้ใช้รถซ้ำกับคันอื่น (${u})`); users.add(u);
+    if (p && plates.has(p)) W(`${at(i)}: ทะเบียนรถซ้ำกับคันอื่น (${p})`); plates.add(p);
+  });
+}
+
 export function checkClaim(doc) {
   const out = []; const E = (msg, fix) => out.push({ level: 'error', msg, fix }); const W = (msg, fix) => out.push({ level: 'warn', msg, fix });
   const I = (msg) => out.push({ level: 'info', msg });
@@ -827,7 +896,8 @@ export function checkClaim(doc) {
     const n = tName(tr, i);
     if (!tr.date) E(`${n}: ยังไม่ได้ระบุวันที่`);
     if (!cleanText(tr.venue)) W(`${n}: ยังไม่ได้ระบุสถานที่`);
-    if (!num(tr.km)) W(`${n}: ยังไม่ได้ระบุระยะทาง (ไม่มีค่าน้ำมันและ บก ๑๑๑)`);
+    if (!carsOf(doc, tr).some((v) => num(v.km))) W(`${n}: ยังไม่ได้ระบุระยะทาง (ไม่มีค่าน้ำมันและ บก ๑๑๑)`);
+    else checkCars(n, carsOf(doc, tr), people(tr.teachers), W);
     if (!people(tr.teachers).length) E(`${n}: ยังไม่มีครูที่เดินทาง`);
     if (A && !tr.map?.src) W(`${n}: ยังไม่มีภาพแผนที่ (ในไฟล์จะเป็นกรอบว่าง)`);
     const lb = cleanText(tr.label); const tt = cleanText(tr.title);
@@ -847,7 +917,10 @@ export function checkClaim(doc) {
       else {
         if (tr.date && c.departDate !== tr.date) W(`${n}: วันที่ไปไม่ตรงกับการเดินทาง (${shortDate(tr.date)})`);
         if (cleanText(tr.venue) && bare(c.toPlaceFull) !== bare(tr.venue)) W(`${n}: สถานที่ใน บก ๑๑๑ "${cleanText(c.toPlaceFull)}" ไม่ตรงกับการเดินทาง "${cleanText(tr.venue)}"`);
-        if (num(c.km) !== num(tr.km)) W(`${n}: ระยะทาง ${fmtNum(num(c.km))} กม. ไม่ตรงกับการเดินทาง ${fmtNum(num(tr.km))} กม.`);
+        if (!sameCars(carsOf(doc, c), carsOf(doc, tr))) W(`${n}: รถที่ใช้ (ผู้ใช้รถ ทะเบียน หรือระยะทาง) ไม่ตรงกับการเดินทาง`, (d) => {
+          const cl = d.claims[i]; const src = (d.trips || []).find((x) => x.id === cl.tripId);
+          const fresh = claimFromTrip(d, src, cl); cl.vehicles = fresh.vehicles; cl.docs = fresh.docs;
+        });
         if (!sameSet(people(c.teachers).map((x) => x.name), people(tr.teachers).map((x) => x.name))) W(`${n}: รายชื่อครูไม่ตรงกับการเดินทาง`);
         if (!sameSet(people(c.students).map((x) => x.name), people(tr.students).map((x) => x.name))) W(`${n}: รายชื่อนักเรียนไม่ตรงกับการเดินทาง`);
         const est = estimateRows(doc).filter((x) => x.trip === tr.id).reduce((a, x) => a + x.amount, 0);
@@ -863,10 +936,9 @@ export function checkClaim(doc) {
       const req = bare(c.requester?.name);
       if (!req) E(`${n}: ยังไม่มีชื่อผู้ขอเบิก`);
       else if (!people(c.teachers).some((x) => bare(x.name) === req)) W(`${n}: ผู้ขอเบิกไม่อยู่ในรายชื่อครูที่เดินทาง`);
-      if (num(c.km) && !num(c.cars)) W(`${n}: มีระยะทางแต่จำนวนรถเป็น ๐ คัน`);
       if (!num(c.mealDays)) W(`${n}: จำนวนวันเบี้ยเลี้ยงเป็น ๐`);
       if (k.St.length && c.forWhom !== 'group') W(`${n}: มีนักเรียนร่วมเดินทาง ควรเลือก "คณะเดินทาง"`, (d) => { d.claims[i].forWhom = 'group'; });
-      if (k.vehicle && !cleanText(doc.plate)) W(`${n}: ยังไม่ได้กรอกทะเบียนรถ (ใช้ใน บก ๑๑๑ และหมายเหตุ)`);
+      if (carsOf(doc, c).length) checkCars(n, carsOf(doc, c), k.T, W, c.requester?.name);
     });
   }
 

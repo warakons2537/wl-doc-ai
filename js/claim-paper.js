@@ -4,9 +4,9 @@
 // วันที่: data-dt="path" · ช่องเลือก: data-set="path=ค่า" · เปิด/ปิด: data-tg="path" · ปุ่มเครื่องมือ (ไม่พิมพ์): .cp-tool[data-cact]
 import { cleanText, toThaiDigits, MONTHS } from './thai.js';
 import {
-  FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, fmtNum, bahtText,
+  FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, fmtNum, bahtText,
   fullDate, shortDate, dateRangeText, num,
-} from './claim.js?v=5';
+} from './claim.js?v=6';
 import { memoBody, PLAIN } from './paper.js?v=4';
 import { markup } from './nobreak.js?v=2';
 
@@ -174,7 +174,7 @@ export function claimPagesHtml(d, { people = [] } = {}) {
       ${ln(`ค่าเบี้ยเลี้ยงเดินทางประเภท ${VD(k.mealType || '-')} จำนวน ${F(`${p}.mealDays`, c.mealDays, '-', 'num')} วัน รวม ${VD(dash(k.meals))} บาท`)}
       ${ln(`ค่าเช่าที่พักประเภท ${F(`${p}.lodgingType`, c.lodgingType, '-')} จำนวน ${F(`${p}.lodgingDays`, c.lodgingDays, '-', 'num')} วัน รวม ${F(`${p}.lodgingAmount`, c.lodgingAmount, '-', 'num')} บาท`)}
       ${ln(`ค่าพาหนะ จาก ${VD(school)} ถึง ${F(`${p}.toPlace`, c.toPlace, 'สถานที่')}`)}
-      ${ln(`ระยะทางไป-กลับ ${F(`${p}.km`, c.km, '0', 'num')} กิโลเมตร จำนวน ${F(`${p}.cars`, c.cars, '-', 'num')} คัน คันละ ${VD(dash(k.perCar))} บาท รวม ${VD(dash(k.vehicle))} บาท`)}
+      ${ln(`ระยะทางไป-กลับ ${(c.vehicles || []).length === 1 ? F(`${p}.vehicles.0.km`, c.vehicles[0].km, '0', 'num') : VD(k.cars.length && k.sameKm ? fmtNum(k.cars[0].km) : '-')} กิโลเมตร จำนวน ${VD(String(k.cars.length || '-'))} คัน คันละ ${VD(dash(k.perCar))} บาท รวม ${VD(dash(k.vehicle))} บาท ${TOOL('dlg:claims', 'แก้รถที่ใช้')}`)}
       ${ln(`ค่าใช้จ่ายอื่น ${F(`${p}.otherText`, c.otherText, '-')} รวม ${F(`${p}.otherAmount`, c.otherAmount, '-', 'num')} บาท`)}
       ${ln(`รวมทั้งสิ้น ${VD(fmtNum(k.total))} บาท`, '', `margin-left:${cm(6100)}`)}
       ${ln(`จำนวนเงิน (ตัวอักษร) ${VD(`(${bahtText(k.total)})`)}`)}
@@ -210,36 +210,38 @@ export function claimPagesHtml(d, { people = [] } = {}) {
       ${ln(esc(T('2. ในกรณียื่นขอเบิกค่าใช้จ่ายรายบุคคล ให้ผู้ขอรับเงินเป็นผู้ลงลายมือชื่อผู้รับเงินและวัน เดือน ปี ที่รับเงิน กรณีที่มีการยืมเงินให้ระบุวันที่ที่ได้รับเงินยืม เลขที่สัญญายืมและวันที่อนุมัติเงินยืมด้วย')), 'ind25 just')}
       ${ln(esc(T('3. กรณีที่ยื่นขอเบิกค่าใช้จ่ายรวมเป็นหมู่คณะ ผู้ขอรับเงินมิต้องลงลายมือชื่อในช่องผู้รับเงิน ทั้งนี้ ให้ผู้มีสิทธิแต่ละคน ลงลายมือชื่อผู้รับเงินในหลักฐานการจ่ายเงิน (ส่วนที่ 2)')), 'ind25 just')}`);
 
-    // ---- บก ๑๑๑
-    if (k.vehicle) {
+    // ---- บก ๑๑๑ (รถ ๑ คัน = ๑ ใบ)
+    k.cars.forEach((car, vi) => {
+      const vp = `${p}.vehicles.${car.idx}`; const v = (c.vehicles || [])[car.idx] || {};
       const where = [cleanText(d.district) ? `อำเภอ${cleanText(d.district)}` : '', cleanText(d.province) ? `จังหวัด${cleanText(d.province)}` : ''].filter(Boolean).join(' ');
       const venueF = F(`${p}.toPlaceFull`, c.toPlaceFull, 'สถานที่ไป (ชื่อเต็ม)', 'nodl');
-      const plate = `หมายเลขทะเบียน ${F('plate', d.plate, 'ทะเบียนรถ', 'nodl')} ${F('plateProvince', d.plateProvince, 'จังหวัด', 'nodl')}`;
+      const plate = `หมายเลขทะเบียน ${F(`${vp}.plate`, v.plate, 'ทะเบียนรถ', 'nodl')} ${F(`${vp}.province`, v.province, 'จังหวัด', 'nodl')}`;
       const legDet = (i) => `${ln(V(`${i + 1}. ค่าชดเชยน้ำมันรถยนต์ส่วนตัวในการเดินทางไปราชการ`), 'gap')}
         <div style="margin-left:${cm(284)}">${ln(plate)}
         ${i === 0 ? `${ln(V(`ออกจาก${school}`))}${where ? ln(V(where)) : ''}${ln(`ถึง${venueF}`)}`
     : `${ln(`ออกจาก${venueF}`)}${ln(V(`ถึง${school}`))}${where ? ln(V(where)) : ''}`}
-        ${ln(`${V(`ระยะทาง ${fmtNum(k.legKm)} กิโลเมตร`)} กิโลเมตรละ ${F(`${p}.perKm`, c.perKm, '0', 'nodl num')} บาท เป็นเงิน`)}</div>`;
-      const note = bkNote(d, c);
+        ${ln(`${V(`ระยะทาง ${fmtNum(car.legKm)} กิโลเมตร`)} กิโลเมตรละ ${F(`${p}.perKm`, c.perKm, '0', 'nodl num')} บาท เป็นเงิน`)}</div>`;
+      const note = bkNote(d, c, car);
+      const noteF = car.idx || v.note !== undefined ? F(`${vp}.note`, note, 'หมายเหตุ', 'nodl', v.note === undefined ? ' data-c' : '') : FA(c.bkNoteAuto, `${p}.bkNote`, note, 'หมายเหตุ', 'nodl');
       const BK = [1417, 5273, 907, 283, 1191];
-      page(`บก ๑๑๑ (${dd})`, `${ln('<b>แบบ บก ๑๑๑</b>', 'rt')}
+      page(bkLabel(k, vi, dd), `${ln('<b>แบบ บก ๑๑๑</b>', 'rt')}
         ${ln('<b>ใบรับรองแทนใบเสร็จรับเงิน</b>', 'c big')}
         ${ln(DT3(`${p}.date`, c.date), '', `margin-left:${cm(4536)}`)}
         ${ln(`ส่วนราชการ  ${V(school)}`, 'c gap2')}
         <table class="cl-tbl bk"><colgroup>${BK.map((w) => `<col style="width:${cm(w)}">`).join('')}</colgroup>
           <tr><th>วัน เดือน ปี</th><th>รายละเอียดรายจ่าย</th><th colspan="2">จำนวนเงิน</th><th>หมายเหตุ</th></tr>
-          <tr class="nobd"><td>${ln('เที่ยวไป', 'gap')}${ln(V(shortDate(c.departDate)))}</td><td>${legDet(0)}</td><td class="c bot">${V(fmtNum(k.leg))}</td><td></td><td></td></tr>
-          <tr class="nobd"><td>${ln('เที่ยวกลับ', 'gap')}${ln(V(shortDate(c.returnDate)))}</td><td>${legDet(1)}</td><td class="c bot">${V(fmtNum(k.leg))}</td><td></td>
-            <td class="c">${ln(FA(c.bkNoteAuto, `${p}.bkNote`, note, 'หมายเหตุ', 'nodl'), 'gap')}</td></tr>
+          <tr class="nobd"><td>${ln('เที่ยวไป', 'gap')}${ln(V(shortDate(c.departDate)))}</td><td>${legDet(0)}</td><td class="c bot">${V(fmtNum(car.leg))}</td><td></td><td></td></tr>
+          <tr class="nobd"><td>${ln('เที่ยวกลับ', 'gap')}${ln(V(shortDate(c.returnDate)))}</td><td>${legDet(1)}</td><td class="c bot">${V(fmtNum(car.legBack))}</td><td></td>
+            <td class="c">${ln(noteF, 'gap')}</td></tr>
           <tr class="nobd" style="height:${cm(1400)}"><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><td class="c"><b>รวมเงินทั้งสิ้น</b></td><td>${V(`(ตัวอักษร)${bahtText(k.vehicle)}`)}</td><td class="c">${V(fmtNum(k.vehicle))}</td><td></td><td></td></tr></table>
-        ${ln(`ข้าพเจ้า ${VD(nm(c.requester?.name))} ตำแหน่ง ${VD(nm(c.requester?.position))} ${V(school)}`, 'ind25 gap3')}
+          <tr><td class="c"><b>รวมเงินทั้งสิ้น</b></td><td>${V(`(ตัวอักษร)${bahtText(car.amount)}`)}</td><td class="c">${V(fmtNum(car.amount))}</td><td></td><td></td></tr></table>
+        ${ln(`ข้าพเจ้า ${VD(car.user.name)} ตำแหน่ง ${VD(car.user.position)} ${V(school)}`, 'ind25 gap3')}
         ${ln('ขอรับรองว่ารายจ่ายข้างต้นนี้ ไม่อาจเรียกใบเสร็จรับเงินจากผู้รับได้')}
         ${ln('และข้าพเจ้าได้จ่ายไปในงานของราชการโดยแท้')}
         <div class="ln"></div><div class="ln"></div>
         <div class="cl-sign" style="margin-left:${cm(3402)}">${ln('ลงชื่อ<span class="lead"></span>ผู้ขอรับเงิน', 'sg')}
-          ${ln(`(${V(nm(c.requester?.name))})`, 'c')}${ln(V(`วันที่ ${fullDate(c.date)}`), 'c')}</div>`);
-    }
+          ${ln(`(${V(car.user.name)})`, 'c')}${ln(V(`วันที่ ${fullDate(c.date)}`), 'c')}</div>`);
+    });
 
     // ---- หลักฐานการจ่ายเงิน (แนวนอน)
     const EV = [850, 2721, 1418, 1150, 1150, 1150, 1247, 907, 1247, 1191, 972];
