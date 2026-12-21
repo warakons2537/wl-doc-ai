@@ -580,3 +580,5 @@ mark.hole { background: #fde7b0; color: inherit; border-radius: 3px; }
 .a4 .nb { white-space: nowrap; }
 .a4 mark.brk { background: none; color: inherit; border-bottom: 2px dotted #e08a1e; border-radius: 0; }
 .ed2[data-mode="read"] .a4 mark.brk { border-bottom: 0; }
+/* เลขเวอร์ชันข้างชื่อโปรแกรม */
+.brand .ver { font-size: 14px; font-weight: normal; opacity: .7; white-space: nowrap; }
