@@ -1,15 +1,15 @@
 // WL เอกสาร AI — ร่างบันทึกข้อความและคำสั่ง โรงเรียนบ้านวังลึก(ยุวนาฏชนูทิศ)
 import * as db from './db.js?v=2';
-import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=7';
+import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=8';
 import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles } from './claim.js?v=6';
-import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=6';
-import * as P from './paper.js?v=4';
-import * as CP from './claim-paper.js?v=4';
-import * as NB from './nobreak.js?v=2';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks } from './claim.js?v=7';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=7';
+import * as P from './paper.js?v=5';
+import * as CP from './claim-paper.js?v=5';
+import * as NB from './nobreak.js?v=3';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -510,7 +510,7 @@ function openDoc(doc, id) {
   S.doc = doc; S.docId = id; S.undo = []; S.saveState = id ? 'saved' : ''; S.tab = 'edit'; S.view = 'editor';
   S.drafted = !!S.justDrafted; S.justDrafted = false; S.range = null; S.rangeEl = null; S.curItem = null;
   if (!S.doc.signer) S.doc.signer = { name: '', position: [] };
-  if (S.doc.type === 'claim') ensureVehicles(S.doc);      // เอกสารเก่าที่มีทะเบียนรถช่องเดียว
+  if (S.doc.type === 'claim') syncLinks(ensureVehicles(S.doc));      // เอกสารเก่า: ทะเบียนรถช่องเดียว · ชุดเบิกยังไม่เชื่อมกับการเดินทาง
   pushNav('editor', id);
   openPaper(id);
 }
@@ -593,6 +593,7 @@ function drawPaper() {
 // ---------- ชุดขออนุมัติใช้เงิน+เบิก บนกระดาษ (ทุกหน้าของไฟล์ Word เรียงต่อกัน) ----------
 function drawClaimPaper() {
   const d = S.doc;
+  syncLinks(d);
   $('#rbwrap').innerHTML = claimRibbonHtml(d);
   $('#edai').innerHTML = claimSideHtml();
   $('#zoomer').innerHTML = CP.claimPagesHtml(d, { people: S.people });
@@ -780,7 +781,7 @@ function claimDialog(kind) {
   $('#sheet').innerHTML = `<div class="sheet-bg" id="sbg"></div><div class="sheet wide cdlg" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
     <div class="row between cdlg-h"><h3>${esc(title)}</h3><button class="btn primary small" type="button" id="sclose">เสร็จ</button></div><div id="cdlg" class="editor-cards"></div></div>`;
   const snap = JSON.stringify(S.doc); let dirty = false;
-  const H = { doc: () => S.doc, people: S.people, norm, findPerson, changed: () => { dirty = true; changed(); }, pushUndo: () => {}, guard, confirm: (m) => confirm(m) };
+  const H = { doc: () => S.doc, people: S.people, norm, findPerson, changed: () => { dirty = true; changed(); }, pushUndo: () => {}, guard, confirm: (m) => confirm(m), go: (k) => { close(); claimDialog(k); } };
   drawClaimEditor($('#cdlg'), H, [kind]);
   const close = () => {
     $('#sheet').innerHTML = ''; document.removeEventListener('keydown', onKey);
@@ -1492,6 +1493,7 @@ async function revise(instruction, btn, fill = false) {
 // ------------------------------------------------------------------ บันทึกอัตโนมัติ + ตัวอย่าง
 let saveTimer = null; let pvTimer = null; let pvSeq = 0;
 function changed() {
+  if (S.doc?.type === 'claim') syncLinks(S.doc);          // ชุดเบิกตามการเดินทาง
   S.saveState = 'dirty'; showSave(); updateHoles();
   clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1500);
   clearTimeout(pvTimer); pvTimer = setTimeout(() => preview(false), 700);

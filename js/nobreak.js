@@ -152,7 +152,7 @@ export function findRisky(texts, { people = [], school = '', protect = LIST } = 
 }
 
 // ข้อความทุกช่องในเอกสาร (ทุกชนิด) พร้อมชื่อส่วน
-const SKIP = /^(id|tripId|type|parts|dateMode|salute|kind|fund|map|src|file|noBreak|margins|header|footer|watermark|garuda|thaiDigits|memoAuto|notesAuto|bkNoteAuto|prefillBudget|departFrom|returnTo|forWhom|rates)$/;
+const SKIP = /^(id|tripId|type|parts|dateMode|salute|kind|fund|map|src|file|noBreak|margins|header|footer|watermark|garuda|thaiDigits|memoAuto|notesAuto|bkNoteAuto|prefillBudget|departFrom|returnTo|forWhom|rates|auto|linked|linkV|noClaim|oldDiff)$/;
 const WHERE = { subject: 'เรื่อง', paras: 'เนื้อหา', closing: 'ย่อหน้าท้าย', signer: 'ผู้ลงนาม', groups: 'รายชื่อ', to: 'เรียน', dept: 'ส่วนราชการ', claims: 'ชุดเบิก', trips: 'การเดินทาง', signers: 'ผู้ลงนาม', extras: 'ประมาณการ' };
 export function docTexts(doc, extra = []) {
   const out = [];

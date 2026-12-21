@@ -3,9 +3,9 @@
 // ช่วง ข เบิกค่าเดินทาง (ต่อการเดินทาง ๑ ครั้ง): แบบ ๘๗๐๘ ส่วนที่ ๑ (๒ หน้า) → บก ๑๑๑ → หลักฐานการจ่ายเงิน ครู → นักเรียน
 // สร้างจากแม่แบบ templates/memo.docx เดิม (สไตล์ ครุฑ เลขหน้า) แล้วแบ่ง section ตามหน้า
 import { cleanText, toThaiDigits, memoDate, MONTHS, todayISO } from './thai.js';
-import { makeText, memoXml, t, esc, textW } from './docx.js?v=7';
+import { makeText, memoXml, t, esc, textW } from './docx.js?v=8';
 import { checkDoc } from './check.js';
-import { setNoBreak } from './nobreak.js?v=2';
+import { setNoBreak } from './nobreak.js?v=3';
 
 // ================================================================== ตัวเลขและวันที่
 const WORD = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
@@ -124,7 +124,7 @@ export function blankClaim(ctx, people = []) {
       budgetHead: pick('ปิยะพร', /บริหารงบประมาณ/, 'หัวหน้ากลุ่มงานบริหารงบประมาณ'),
       director: { name: ctx.director?.name || '', position: `ผู้อำนวยการ${school}`, rank: '' },
     },
-    claims: [],
+    claims: [], linkV: 1,
   };
 }
 
@@ -153,12 +153,70 @@ export function ensureVehicles(doc) {
   }));
   return doc;
 }
+
+// ================================================================== เชื่อมชุดเบิกกับการเดินทาง (๑ การเดินทาง = ๑ ชุดเบิก)
+// c.linked = true: ครู นักเรียน รถ วันที่ไป สถานที่ อัตรา มาจากการเดินทางเสมอ · false = ผู้ใช้แยกแก้เอง
+// ช่องใน SOFT ตามการเดินทางจนกว่าผู้ใช้จะพิมพ์แก้เอง (c.auto = ค่าที่ระบบใส่ให้ล่าสุด)
+// tr.noClaim = ผู้ใช้ลบชุดเบิกของการเดินทางนี้แล้ว ไม่ต้องสร้างให้อีก
+const HARD = ['departDate', 'toPlaceFull', 'teachers', 'students', 'vehicles', 'perKm', 'teacherRate', 'studentRate'];
+const SOFT = ['date', 'orderDate', 'returnDate', 'mission', 'toPlace', 'forWhom', 'docs'];
+const pick2 = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+const autoOf = (f) => ({ ...pick2(f, SOFT), reqName: f.requester.name, reqPos: f.requester.position });
+const same = (a, b) => String(a ?? '') === String(b ?? '');
+export const isLinked = (c) => c?.linked === true;
+function pullFromTrip(doc, c, tr) {
+  const f = claimFromTrip(doc, tr); const was = c.auto || {}; const now = autoOf(f);
+  const cars = c.vehicles || [];
+  // หมายเหตุ บก ๑๑๑ ที่พิมพ์เอง ติดไปกับรถคันเดิม
+  f.vehicles.forEach((v, i) => {
+    const o = cars.find((x) => x.note !== undefined && cleanText(x.plate) && nm(x.plate) === nm(v.plate)) || (cars.length === f.vehicles.length ? cars[i] : null);
+    if (o?.note !== undefined) v.note = o.note;
+  });
+  HARD.forEach((k) => { c[k] = f[k]; });
+  SOFT.forEach((k) => { if (same(c[k], was[k])) c[k] = f[k]; });
+  const r = c.requester || { name: '', position: '' }; const nameAuto = same(r.name, was.reqName);
+  const posAuto = same(r.position, was.reqPos);
+  const mine = nameAuto ? f.requester : f.teachers.find((x) => nm(x.name) === nm(r.name));
+  c.requester = { name: nameAuto ? now.reqName : r.name, position: posAuto && mine ? mine.position : r.position };
+  if (!nameAuto && posAuto) now.reqPos = c.requester.position;
+  c.auto = now;
+}
+export function linkClaim(doc, c) {           // กดเชื่อม: ใช้ข้อมูลจากการเดินทางแทนค่าเดิม (วันที่เขียนแบบและสถานที่ย่อที่แก้ไว้ คงเดิม)
+  const tr = tripOf(doc, c); if (!tr) return;
+  const f = autoOf(claimFromTrip(doc, tr));
+  c.auto = { ...pick2(c, SOFT), reqName: c.requester?.name, reqPos: c.requester?.position, date: f.date, toPlace: f.toPlace };
+  c.linked = true; delete c.oldDiff; pullFromTrip(doc, c, tr);
+}
+export function unlinkClaim(c) { c.linked = false; delete c.auto; delete c.oldDiff; }
+// ทำให้ชุดเบิกตรงกับการเดินทาง (เรียกทุกครั้งที่เอกสารเปลี่ยน เรียกซ้ำได้)
+export function syncLinks(doc) {
+  if (!Array.isArray(doc.claims)) doc.claims = [];
+  const trips = doc.trips || [];
+  if (!doc.linkV) {                            // เอกสารเก่า: เชื่อมเฉพาะชุดที่ข้อมูลตรงกันอยู่แล้ว ไม่ทับค่าที่ต่าง
+    doc.claims.forEach((c) => {
+      const tr = tripOf(doc, c); if (!tr) { c.linked = false; return; }
+      const f = claimFromTrip(doc, tr);
+      const key = (x) => JSON.stringify([x.departDate || '', nm(x.toPlaceFull), people(x.teachers).map((p) => [nm(p.name), nm(p.position)]), people(x.students).map((p) => nm(p.name)), num(x.perKm), num(x.teacherRate), num(x.studentRate)]);
+      c.linked = key(c) === key(f) && sameCars(carsOf(doc, c), f.vehicles);
+      if (c.linked) c.auto = autoOf(f); else c.oldDiff = true;
+    });
+    if (doc.parts !== 'a') trips.forEach((tr) => { if (!doc.claims.some((c) => c.tripId === tr.id)) tr.noClaim = true; });
+    doc.linkV = 1;
+  }
+  doc.claims = doc.claims.filter((c) => !isLinked(c) || tripOf(doc, c));     // ลบการเดินทาง → ชุดเบิกที่เชื่อมอยู่หายตาม
+  if (doc.parts !== 'a') trips.forEach((tr) => {
+    if (tr.noClaim || doc.claims.some((c) => c.tripId === tr.id)) return;
+    const c = claimFromTrip(doc, tr); doc.claims.push({ ...c, linked: true, auto: autoOf(c) });
+  });
+  doc.claims.forEach((c) => { if (isLinked(c)) pullFromTrip(doc, c, tripOf(doc, c)); });
+  return doc;
+}
 const sameCars = (a, b) => JSON.stringify(a.map((v) => [bare(v.user), nm(v.plate), nm(v.province), num(v.km)])) === JSON.stringify(b.map((v) => [bare(v.user), nm(v.plate), nm(v.province), num(v.km)]));
 
 // ชุดเบิกค่าเดินทางของการเดินทาง ๑ ครั้ง: คัดลอกข้อมูลจากช่วงขออนุมัติมาให้แก้ต่อได้
 export function claimFromTrip(doc, trip, old = {}) {
   const r = doc.rates || {};
-  const first = trip.teachers?.[0] || { name: doc.signer?.name || '', position: (doc.signer?.position || [])[0] || '' };
+  const first = people(trip.teachers)[0] || { name: doc.signer?.name || '', position: (doc.signer?.position || [])[0] || '' };
   const c = {
     id: old.id || uid(), tripId: trip.id,
     date: old.date || trip.date || todayISO(),
@@ -166,10 +224,10 @@ export function claimFromTrip(doc, trip, old = {}) {
     requester: { name: first.name, position: first.position },
     departFrom: old.departFrom || 'school', returnTo: old.returnTo || 'school',
     departDate: trip.date, departTime: old.departTime || '07.30', returnDate: trip.date, returnTime: old.returnTime || '16.30',
-    forWhom: (trip.teachers?.length || 0) + (trip.students?.length || 0) > 1 ? 'group' : 'self',
+    forWhom: people(trip.teachers).length + people(trip.students).length > 1 ? 'group' : 'self',
     mission: [doc.purpose ? cleanText(doc.purpose).replace(/^การ/, '') : '', cleanText(doc.eventName), cleanText(trip.title)].filter(Boolean).join(' '),
     toPlace: old.toPlace || cleanText(trip.venue), toPlaceFull: cleanText(trip.venue),
-    vehicles: carsOf(doc, trip).map((v) => ({ user: v.user || '', plate: v.plate || '', province: v.province || '', km: v.km ?? '' })), perKm: r.perKm ?? 4,
+    vehicles: carsOf(doc, trip).map((v, _, all) => ({ user: v.user || (all.length > 1 ? cleanText(first.name) : ''), plate: v.plate || '', province: v.province || '', km: v.km ?? '' })), perKm: r.perKm ?? 4,
     teachers: (trip.teachers || []).map((x) => ({ name: x.name, position: x.position })),
     students: (trip.students || []).map((x) => ({ name: x.name })),
     teacherRate: r.teacher ?? 100, studentRate: r.student ?? 50, mealDays: old.mealDays || 1,
@@ -910,35 +968,35 @@ export function checkClaim(doc) {
   // ---------- ชุดเบิก
   if (B) {
     if (!claims.length) (trips.length ? W : E)('ยังไม่ได้สร้างชุดเบิกค่าเดินทาง');
+    else trips.forEach((tr, i) => { if (!claims.some((c) => c.tripId === tr.id)) W(`${tName(tr, i)}: ยังไม่มีชุดเบิก (สร้างได้ในหน้าต่างชุดเบิก)`); });
     claims.forEach((c, i) => {
       const tr = tripOf(doc, c); const k = claimCalc(doc, c);
       const n = `ชุดเบิก ${i + 1}${c.departDate ? ` (${shortDate(c.departDate)})` : ''}`;
       if (!tr) { E(`${n}: ไม่พบการเดินทางที่อ้างถึง (อาจถูกลบไปแล้ว)`); }
       else {
+        if (c.oldDiff) W(`${n}: ข้อมูลไม่ตรงกับการเดินทาง และยังไม่ได้เชื่อมกัน (กด "เชื่อมกับการเดินทาง" ในหน้าต่างชุดเบิก)`);
         if (tr.date && c.departDate !== tr.date) W(`${n}: วันที่ไปไม่ตรงกับการเดินทาง (${shortDate(tr.date)})`);
         if (cleanText(tr.venue) && bare(c.toPlaceFull) !== bare(tr.venue)) W(`${n}: สถานที่ใน บก ๑๑๑ "${cleanText(c.toPlaceFull)}" ไม่ตรงกับการเดินทาง "${cleanText(tr.venue)}"`);
-        if (!sameCars(carsOf(doc, c), carsOf(doc, tr))) W(`${n}: รถที่ใช้ (ผู้ใช้รถ ทะเบียน หรือระยะทาง) ไม่ตรงกับการเดินทาง`, (d) => {
-          const cl = d.claims[i]; const src = (d.trips || []).find((x) => x.id === cl.tripId);
-          const fresh = claimFromTrip(d, src, cl); cl.vehicles = fresh.vehicles; cl.docs = fresh.docs;
-        });
+        if (!sameCars(carsOf(doc, c), carsOf(doc, tr))) W(`${n}: รถที่ใช้ (ผู้ใช้รถ ทะเบียน หรือระยะทาง) ไม่ตรงกับการเดินทาง`);
         if (!sameSet(people(c.teachers).map((x) => x.name), people(tr.teachers).map((x) => x.name))) W(`${n}: รายชื่อครูไม่ตรงกับการเดินทาง`);
         if (!sameSet(people(c.students).map((x) => x.name), people(tr.students).map((x) => x.name))) W(`${n}: รายชื่อนักเรียนไม่ตรงกับการเดินทาง`);
         const est = estimateRows(doc).filter((x) => x.trip === tr.id).reduce((a, x) => a + x.amount, 0);
         if (A && k.total > est + 0.001) W(`${n}: ยอดเบิก ${fmtNum(k.total)} บาท มากกว่าที่ประมาณการไว้ ${fmtNum(est)} บาท`);
         if (num(c.perKm) !== num(doc.rates?.perKm)) I(`${n}: อัตราค่าน้ำมัน ${fmtNum(num(c.perKm))} บาท/กม. ต่างจากประมาณการ ${fmtNum(num(doc.rates?.perKm))} บาท/กม.`);
       }
-      if (!c.departDate || !c.returnDate) E(`${n}: ยังไม่ได้ระบุวันที่ไปหรือวันที่กลับ`);
+      const lk = isLinked(c);                  // เรื่องเดียวกันแจ้งที่การเดินทางแล้ว ไม่แจ้งซ้ำ
+      if (lk && !c.departDate) { /* แจ้งแล้ว */ } else if (!c.departDate || !c.returnDate) E(`${n}: ยังไม่ได้ระบุวันที่ไปหรือวันที่กลับ`);
       else if (c.returnDate < c.departDate) E(`${n}: วันที่กลับอยู่ก่อนวันที่ไป`);
       else if (!k.dur && cleanText(c.departTime) && cleanText(c.returnTime)) E(`${n}: เวลากลับอยู่ก่อนเวลาไป`);
       if (c.date && c.returnDate && c.date < c.returnDate) W(`${n}: วันที่เขียนแบบ ๘๗๐๘ อยู่ก่อนวันกลับ`);
       if (c.orderDate && c.departDate && c.orderDate > c.departDate) W(`${n}: บันทึกที่อนุมัติลงวันที่หลังวันเดินทาง`);
       if (A && doc.date && c.orderDate && c.orderDate !== doc.date) W(`${n}: ลงวันที่ของบันทึกที่อนุมัติ ไม่ตรงกับวันที่บันทึกขออนุมัติ (${shortDate(doc.date)})`, (d) => { d.claims[i].orderDate = d.date; });
       const req = bare(c.requester?.name);
-      if (!req) E(`${n}: ยังไม่มีชื่อผู้ขอเบิก`);
+      if (!req) { if (!lk) E(`${n}: ยังไม่มีชื่อผู้ขอเบิก`); }
       else if (!people(c.teachers).some((x) => bare(x.name) === req)) W(`${n}: ผู้ขอเบิกไม่อยู่ในรายชื่อครูที่เดินทาง`);
       if (!num(c.mealDays)) W(`${n}: จำนวนวันเบี้ยเลี้ยงเป็น ๐`);
       if (k.St.length && c.forWhom !== 'group') W(`${n}: มีนักเรียนร่วมเดินทาง ควรเลือก "คณะเดินทาง"`, (d) => { d.claims[i].forWhom = 'group'; });
-      if (carsOf(doc, c).length) checkCars(n, carsOf(doc, c), k.T, W, c.requester?.name);
+      if (!lk && carsOf(doc, c).length) checkCars(n, carsOf(doc, c), k.T, W, c.requester?.name);
     });
   }
 

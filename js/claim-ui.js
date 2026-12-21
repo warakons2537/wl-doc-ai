@@ -1,9 +1,9 @@
 // ตัวแก้ชุดเอกสาร "ขออนุมัติใช้เงิน + เบิกค่าเดินทาง" (แยกจาก app.js เพื่อไม่แตะตัวแก้บันทึกข้อความ/คำสั่งเดิม)
 import { cleanText } from './thai.js';
 import {
-  FUNDS, KINDS, blankTrip, claimFromTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
-  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num,
-} from './claim.js?v=6';
+  FUNDS, KINDS, blankTrip, claimCalc, claimNotes, bkNote, estimateRows, estimateTotal, remainingAfter,
+  memoAuto, fmtNum, shortDate, pageOrder, blankCar, carsOf, num, syncLinks, linkClaim, unlinkClaim, isLinked,
+} from './claim.js?v=7';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $$ = (s, r) => [...r.querySelectorAll(s)];
@@ -153,28 +153,30 @@ function claimCard(d) {
   const free = trips.filter((tr) => !claims.some((c) => c.tripId === tr.id));
   const where = [['school', 'โรงเรียน'], ['home', 'บ้านพัก']];
   return `<div class="card"><h3>ชุดเบิกค่าเดินทาง (แบบ ๘๗๐๘ · บก ๑๑๑ · หลักฐานการจ่ายเงิน)</h3>
-    <p class="muted small">หนึ่งชุดต่อการเดินทางหนึ่งวัน ข้อมูลดึงจากช่วงขออนุมัติ แก้ต่อได้ทุกช่อง</p>
+    <p class="muted small">ระบบสร้างให้การเดินทางละ ๑ ชุด ผู้ขอเบิกคือครูคนแรก แก้ครู นักเรียน หรือรถที่การเดินทาง ชุดเบิกจะเปลี่ยนตาม</p>
     ${claims.map((c, i) => {
     const tr = trips.find((x) => x.id === c.tripId);
-    const p = `claims.${i}`;
+    const p = `claims.${i}`; const lk = isLinked(c) && !!tr;
     return `<div class="group claim">
       <div class="row between"><b>ชุดเบิก ${i + 1}${tr ? ` · ${esc(shortDate(tr.date))} ${esc(cleanText(tr.label))}` : ' · ไม่พบการเดินทางที่อ้างถึง'}</b>${TOOLS('claims', i, claims.length)}</div>
-      ${tr ? BTN(`data-repull="${i}"`, 'ดึงข้อมูลจากการเดินทางอีกครั้ง') : ''}
+      ${lk ? `<div class="auto-box"><b>เชื่อมกับการเดินทางที่ ${trips.indexOf(tr) + 1}</b><br><span data-info="link:${i}"></span></div>
+      <div class="row wrap">${BTN('data-totrips="1"', 'แก้ครู นักเรียน รถ ที่การเดินทาง', 'small')}${BTN(`data-unlink="${i}"`, 'แยกแก้เอง')}</div>`
+    : tr ? `<p class="muted small">${c.oldDiff ? 'ข้อมูลชุดนี้ไม่ตรงกับการเดินทาง จึงยังไม่ได้เชื่อมให้' : 'ชุดนี้แยกแก้เอง ไม่เปลี่ยนตามการเดินทาง'}</p>${BTN(`data-link="${i}"`, 'เชื่อมกับการเดินทาง', 'small')}` : ''}
       <div class="sum-line" data-info="claim:${i}"></div>
       <div class="grid2">${F('วันที่เขียนแบบ ๘๗๐๘', D(`${p}.date`, c.date))}${F('ลงวันที่ของบันทึกที่อนุมัติ', D(`${p}.orderDate`, c.orderDate))}</div>
       ${F('ตามคำสั่ง/บันทึก', I(`${p}.orderText`, c.orderText))}
       <div class="grid2">${F('ผู้ขอเบิก', I(`${p}.requester.name`, c.requester?.name, '', 'list="cpeople"'))}${F('ตำแหน่ง', I(`${p}.requester.position`, c.requester?.position))}</div>
       ${F('ไปปฏิบัติราชการ', T(`${p}.mission`, c.mission, 2))}
       ${F('สถานที่ (ในแบบ ๘๗๐๘)', I(`${p}.toPlace`, c.toPlace))}
-      ${F('สถานที่ชื่อเต็ม (ใน บก ๑๑๑)', I(`${p}.toPlaceFull`, c.toPlaceFull))}
-      <div class="grid3">${F('ออกเดินทางจาก', SEL(`${p}.departFrom`, c.departFrom, where))}${F('วันที่ไป', D(`${p}.departDate`, c.departDate))}${F('เวลาไป', I(`${p}.departTime`, c.departTime, '07.30'))}</div>
+      ${lk ? '' : F('สถานที่ชื่อเต็ม (ใน บก ๑๑๑)', I(`${p}.toPlaceFull`, c.toPlaceFull))}
+      <div class="${lk ? 'grid2' : 'grid3'}">${F('ออกเดินทางจาก', SEL(`${p}.departFrom`, c.departFrom, where))}${lk ? '' : F('วันที่ไป', D(`${p}.departDate`, c.departDate))}${F('เวลาไป', I(`${p}.departTime`, c.departTime, '07.30'))}</div>
       <div class="grid3">${F('กลับถึง', SEL(`${p}.returnTo`, c.returnTo, where))}${F('วันที่กลับ', D(`${p}.returnDate`, c.returnDate))}${F('เวลากลับ', I(`${p}.returnTime`, c.returnTime, '16.30'))}</div>
       ${F('ขอเบิกสำหรับ', SEL(`${p}.forWhom`, c.forWhom, [['self', 'ข้าพเจ้า'], ['group', 'คณะเดินทาง']]))}
-      <h4>ครู</h4>${personList(`${p}.teachers`, c.teachers, true, '+ เพิ่มครู')}
+      ${lk ? F('จำนวนวันเบี้ยเลี้ยง', I(`${p}.mealDays`, c.mealDays, '', NUM)) : `<h4>ครู</h4>${personList(`${p}.teachers`, c.teachers, true, '+ เพิ่มครู')}
       <h4>นักเรียน</h4>${personList(`${p}.students`, c.students, false, '+ เพิ่มนักเรียน')}
       <div class="grid3">${F('เบี้ยเลี้ยงครู', I(`${p}.teacherRate`, c.teacherRate, '', NUM))}${F('เบี้ยเลี้ยงนักเรียน', I(`${p}.studentRate`, c.studentRate, '', NUM))}${F('จำนวนวัน', I(`${p}.mealDays`, c.mealDays, '', NUM))}</div>
       ${carList(d, p, c)}
-      ${F('ค่าน้ำมัน บาท/กม.', I(`${p}.perKm`, c.perKm, '', NUM))}
+      ${F('ค่าน้ำมัน บาท/กม.', I(`${p}.perKm`, c.perKm, '', NUM))}`}
       <div class="grid3">${F('ค่าที่พัก ประเภท', I(`${p}.lodgingType`, c.lodgingType, '-'))}${F('จำนวนวัน', I(`${p}.lodgingDays`, c.lodgingDays, '-', NUM))}${F('รวม (บาท)', I(`${p}.lodgingAmount`, c.lodgingAmount, '-', NUM))}</div>
       <div class="grid2">${F('ค่าใช้จ่ายอื่น', I(`${p}.otherText`, c.otherText, '-'))}${F('จำนวนเงิน (บาท)', I(`${p}.otherAmount`, c.otherAmount, '-', NUM))}</div>
       ${F('หลักฐานการจ่ายที่แนบ (ฉบับ)', I(`${p}.docs`, c.docs, '', NUM))}
@@ -200,7 +202,7 @@ function claimCard(d) {
 // only: เลือกแสดงเฉพาะบางการ์ด (หน้าต่างย่อยของหน้าแก้แบบกระดาษ) เช่น ['trips']
 export function drawClaimEditor(root, H, only = root._only) {
   root._only = only;
-  const d = H.doc();
+  const d = syncLinks(H.doc());
   const A = d.parts !== 'b'; const B = d.parts !== 'a';
   if (only) {
     const card = { project: projectCard, trips: tripCard, extras: extrasCard, signers: signersCard, claims: claimCard };
@@ -238,6 +240,8 @@ function updateInfo(root, d) {
   (d.trips || []).forEach((tr, i) => set(`cars:trips.${i}`, carSum(carsOf(d, tr), d.rates?.perKm)));
   $$('[data-caruser]', root).forEach((el) => { if (el === document.activeElement) return; const x = getPath(d, el.dataset.caruser); const v = getPath(d, el.dataset.p.replace(/\.user$/, '')); if (x && v) el.innerHTML = carUserOptions(x, v); });
   (d.claims || []).forEach((c, i) => {
+    const nT = (c.teachers || []).map((x) => cleanText(x.name)).filter(Boolean); const nS = (c.students || []).filter((x) => cleanText(x.name)).length;
+    set(`link:${i}`, `ครู ${nT.length} คน${nT.length ? ` (${nT.map(esc).join(', ')})` : ''} · นักเรียน ${nS} คน · รถ ${(c.vehicles || []).filter((v) => num(v.km)).length} คัน`);
     set(`cars:claims.${i}`, carSum(carsOf(d, c), c.perKm));
     const k = claimCalc(d, c);
     set(`claim:${i}`, `รวมเบิก <b>${fmtNum(k.total)}</b> บาท · เบี้ยเลี้ยง ${fmtNum(k.meals)} · ค่าพาหนะ ${fmtNum(k.vehicle)}${k.lodging ? ` · ที่พัก ${fmtNum(k.lodging)}` : ''}${k.other ? ` · อื่น ๆ ${fmtNum(k.other)}` : ''}`);
@@ -334,21 +338,25 @@ function bindClaimEditor(root, H) {
   $$('[data-addclaim]', root).forEach((b) => {
     b.onclick = () => {
       const id = root.querySelector('#newclaim')?.value; const tr = (d().trips || []).find((x) => x.id === id); if (!tr) return;
-      (d().claims ||= []).push(claimFromTrip(d(), tr)); redraw();
+      delete tr.noClaim; redraw();          // syncLinks สร้างให้และเชื่อมกับการเดินทาง
     };
   });
-  $$('[data-repull]', root).forEach((b) => {
+  $$('[data-totrips]', root).forEach((b) => { b.onclick = () => (H.go ? H.go('trips') : root.querySelector('.trip')?.scrollIntoView()); });
+  $$('[data-unlink]', root).forEach((b) => { b.onclick = () => { H.pushUndo(); unlinkClaim(d().claims[+b.dataset.unlink]); redraw(); }; });
+  $$('[data-link]', root).forEach((b) => {
     b.onclick = () => {
-      const i = +b.dataset.repull; const c = d().claims[i]; const tr = (d().trips || []).find((x) => x.id === c.tripId); if (!tr) return;
-      if (!H.confirm('ดึงชื่อ สถานที่ ระยะทาง วันที่ และอัตรา จากการเดินทางมาแทนค่าในชุดเบิกนี้? (เวลา ค่าที่พัก สัญญายืมเงิน คงไว้)')) return;
-      H.pushUndo(); d().claims[i] = claimFromTrip(d(), tr, c); redraw();
+      const c = d().claims[+b.dataset.link];
+      if (!H.confirm('ใช้ครู นักเรียน รถ สถานที่ วันที่ และอัตราจากการเดินทางแทนค่าในชุดเบิกนี้ และให้เปลี่ยนตามกันต่อไป? (เวลา ค่าที่พัก สัญญายืมเงิน คงไว้)')) return;
+      H.pushUndo(); linkClaim(d(), c); redraw();
     };
   });
   $$('[data-mv]', root).forEach((b) => {
     b.onclick = () => {
       const [path, at, dir] = b.dataset.mv.split(':'); const arr = getPath(d(), path); const i = +at; const j = i + Number(dir);
       if (!arr || j < 0 || j >= arr.length) return;
-      [arr[i], arr[j]] = [arr[j], arr[i]]; redraw();
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+      if (path === 'trips') { const at2 = (c) => { const n = arr.findIndex((x) => x.id === c.tripId); return n < 0 ? 999 : n; }; (d().claims || []).sort((a, b2) => at2(a) - at2(b2)); }
+      redraw();
     };
   });
   $$('[data-rm]', root).forEach((b) => {
@@ -356,9 +364,10 @@ function bindClaimEditor(root, H) {
       const [path, at] = b.dataset.rm.split(':'); const arr = getPath(d(), path); const i = +at; if (!arr) return;
       const v = arr[i];
       const empty = typeof v === 'string' ? !v.trim() : (v && 'plate' in v) ? !cleanText(v.plate) && !cleanText(v.km) : (v && 'name' in v && !('id' in v)) ? !cleanText(v.name) : false;
-      const msg = path === 'trips' ? 'ลบการเดินทางนี้? (ชุดเบิกที่สร้างจากการเดินทางนี้ยังอยู่ ลบเองได้)' : path === 'claims' ? 'ลบชุดเบิกนี้ทั้งชุด?' : 'ลบรายการนี้?';
+      const msg = path === 'trips' ? 'ลบการเดินทางนี้? (ชุดเบิกที่เชื่อมอยู่จะถูกลบด้วย)' : path === 'claims' ? 'ลบชุดเบิกนี้ทั้งชุด?' : 'ลบรายการนี้?';
       if (!empty && !H.confirm(msg)) return;
       H.pushUndo(); arr.splice(i, 1);
+      if (path === 'claims') { const tr = (d().trips || []).find((x) => x.id === v.tripId); if (tr) tr.noClaim = true; }
       if (path === 'paras' && !arr.length) arr.push('');
       if (/\.vehicles$/.test(path)) carDocs(d(), path.replace(/\.vehicles$/, ''), arr.length + 1);
       redraw();
