@@ -3,7 +3,7 @@
 // ช่วง ข เบิกค่าเดินทาง (ต่อการเดินทาง ๑ ครั้ง): แบบ ๘๗๐๘ ส่วนที่ ๑ (๒ หน้า) → บก ๑๑๑ → หลักฐานการจ่ายเงิน ครู → นักเรียน
 // สร้างจากแม่แบบ templates/memo.docx เดิม (สไตล์ ครุฑ เลขหน้า) แล้วแบ่ง section ตามหน้า
 import { cleanText, toThaiDigits, memoDate, MONTHS, todayISO } from './thai.js';
-import { makeText, memoXml, t, esc, textW, latinPieces } from './docx.js?v=10';
+import { makeText, memoXml, t, esc, textW, latinPieces, arabicFont } from './docx.js?v=10';
 import { checkDoc } from './check.js';
 import { setNoBreak } from './nobreak.js?v=5';
 
@@ -957,6 +957,7 @@ export async function buildClaimDocx(doc, { JSZip, template, output = 'blob' }) 
       const h = await zip.file(f).async('string');
       zip.file(f, h.replace(/<w:t>๒<\/w:t>/g, '<w:t>2</w:t>'));
     }
+    await arabicFont(zip);
   }
   const core = await zip.file('docProps/core.xml').async('string');
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');

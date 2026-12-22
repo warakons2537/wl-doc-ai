@@ -270,6 +270,14 @@ async function headerFooter(zip, doc) {
   }
 }
 
+// โหมดเลขอารบิก: ใช้ TH SarabunPSK ทั้งไฟล์ เพราะ TH SarabunIT๙ วาดเลข 0-9 เป็นรูปเลขไทยเสมอ
+export async function arabicFont(zip) {
+  for (const f of Object.keys(zip.files).filter((n) => /^word\/(styles|fontTable|document|header\d+|footer\d+)\.xml$/.test(n))) {
+    const x = await zip.file(f).async('string');
+    if (x.includes('TH SarabunIT๙')) zip.file(f, x.replaceAll('TH SarabunIT๙', 'TH SarabunPSK'));
+  }
+}
+
 // template: ArrayBuffer/Uint8Array ของแม่แบบที่ตรงกับ doc.type · output: 'blob' (เบราว์เซอร์) หรือ 'uint8array' (Node)
 export async function buildDocx(doc, { JSZip, template, output = 'blob' }) {
   setNoBreak(doc.noBreak);              // กลุ่มคำห้ามตัดบรรทัด (nobreak.js)
@@ -302,6 +310,7 @@ export async function buildDocx(doc, { JSZip, template, output = 'blob' }) {
     }
   }
   await headerFooter(zip, doc);
+  if (doc.thaiDigits === false) await arabicFont(zip);
   const core = await zip.file('docProps/core.xml').async('string');
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   zip.file('docProps/core.xml', core.replace('{{TITLE}}', () => esc(cleanText(doc.subject))).replaceAll('{{NOW}}', () => now));
