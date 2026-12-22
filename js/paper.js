@@ -1,9 +1,9 @@
 // หน้ากระดาษ A4 ที่พิมพ์ได้ (บันทึกข้อความ/คำสั่ง): วางแต่ละส่วนของหนังสือตามตำแหน่งจริงของแม่แบบ Word
 // ตัวเลขระยะทั้งหมดตรงกับ templates/*.docx (ขอบ เยื้อง แท็บ ลงนาม) ไฟล์ Word ยังสร้างจาก docx.js เหมือนเดิม
 // ข้อความในเนื้อหาเก็บเป็นข้อความธรรมดา + **ตัวหนา** __ขีดเส้นใต้__ (รูปแบบเดียวกับ docx.js)
-import { PAGE_BREAK, isTable, marginsOf } from './docx.js?v=9';
+import { PAGE_BREAK, isTable, marginsOf, numCols, thaiText } from './docx.js?v=10';
 import { cleanText, toThaiDigits, memoDate, orderDate, beYear } from './thai.js';
-import { markup } from './nobreak.js?v=4';
+import { markup } from './nobreak.js?v=5';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const HOLE = /\.{3,}|…+/g;
@@ -75,7 +75,8 @@ export function joinMd(a, b) { const d = document.createElement('div'); d.innerH
 function tableHtml(p) {
   const rows = p.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()));
   const n = Math.max(...rows.map((r) => r.length));
-  return `<table class="p-grid">${rows.map((r) => `<tr>${[...Array(n)].map((_, k) => `<td>${mdToHtml(r[k] || '')}</td>`).join('')}</tr>`).join('')}</table>`;
+  const right = numCols(rows);
+  return `<table class="p-grid">${rows.map((r) => `<tr>${[...Array(n)].map((_, k) => `<td${right[k] ? ' class="num"' : ''}>${mdToHtml(r[k] || '')}</td>`).join('')}</tr>`).join('')}</table>`;
 }
 
 // ---------- ช่องพิมพ์ ----------
@@ -165,8 +166,8 @@ function rulerV(pages) {
 export function paperHtml(d, { roles = [], people = [] } = {}) {
   const m = marginsOf(d);
   const tw = 21 - m.left - m.right;
-  const hd = d.header?.text ? `<div class="pg-hf head ${esc(d.header.align || 'right')}">${esc(d.thaiDigits === false ? d.header.text : toThaiDigits(d.header.text))}</div>` : '';
-  const ft = d.footer?.text ? `<div class="pg-hf foot ${esc(d.footer.align || 'center')}">${esc(d.thaiDigits === false ? d.footer.text : toThaiDigits(d.footer.text))}</div>` : '';
+  const hd = d.header?.text ? `<div class="pg-hf head ${esc(d.header.align || 'right')}">${esc(d.thaiDigits === false ? d.header.text : thaiText(d.header.text))}</div>` : '';
+  const ft = d.footer?.text ? `<div class="pg-hf foot ${esc(d.footer.align || 'center')}">${esc(d.thaiDigits === false ? d.footer.text : thaiText(d.footer.text))}</div>` : '';
   const wm = cleanText(d.watermark) ? `<div class="pg-wm" aria-hidden="true"><span>${esc(d.watermark)}</span></div>` : '';
   const style = `--ml:${m.left};--mr:${m.right};--mt:${m.top};--mb:${m.bottom};--tw:${tw}`;
   return `${rulerH(m)}<div class="paper-row">${rulerV(4)}

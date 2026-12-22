@@ -3,7 +3,7 @@
 // ทุกย่อหน้าอ้างสไตล์ของแม่แบบ จึงแก้ต่อใน Word ได้เหมือนเอกสารที่พิมพ์เอง
 // ใช้ได้ทั้งเบราว์เซอร์และ Node: buildDocx(doc, { JSZip, template, output })
 import { cleanText, toThaiDigits, toArabicDigits, memoDate, orderDate, beYear, MONTHS } from './thai.js';
-import { protectText, setNoBreak } from './nobreak.js?v=4';
+import { protectText, setNoBreak } from './nobreak.js?v=5';
 
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -20,15 +20,25 @@ const glue = (s) => s
   .replace(new RegExp(`(${MONTHS.join('|')}) ([0-9๐-๙]{4})`, 'g'), `$1${NBSP}$2`)
   .replace(/([0-9๐-๙]) ?[-–] ?(?=[0-9๐-๙])/g, `$1${NBH}`);
 
+// ลิงก์ อีเมล และรหัสที่มีอักษรอังกฤษติดตัวเลข (A4, COVID-19): คงเลขอารบิก ไม่แปลงเป็นเลขไทย
+const LATIN = /((?:https?:\/\/|www\.)[^\s\u0E00-\u0E7F*|]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?:\/[^\s\u0E00-\u0E7F*|]*)?|(?<![A-Za-z0-9])(?:[A-Za-z]+-?[0-9]|[0-9]+[A-Za-z])[A-Za-z0-9-]*)/;
+const mapText = (s, fn) => String(s ?? '').split(LATIN).map((x, i) => (i % 2 ? x : fn(x))).join('');
+export const thaiText = (s) => mapText(s, toThaiDigits);
+
 export function makeText(thai) {
   // fix(): ทำความสะอาดข้อความผู้ใช้ · raw(): ข้อความที่ระบบสร้าง (คงช่องว่างไว้)
-  const fix = (s) => { const t = glue(cleanText(s)); return thai ? toThaiDigits(t) : toArabicDigits(t); };
+  const fix = (s) => mapText(cleanText(s), (x) => { const g = glue(x); return thai ? toThaiDigits(g) : toArabicDigits(g); });
   const raw = (s) => (thai ? toThaiDigits(String(s)) : toArabicDigits(String(s)));
   return { fix, raw };
 }
 
 export const t = (s) => protectText(String(s)).split(NBH).map((x) => (x === '' ? '' : `<w:t xml:space="preserve">${esc(x)}</w:t>`)).join('<w:noBreakHyphen/>');
-const run = (s, rpr = '') => (s === '' ? '' : `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}${t(s)}</w:r>`);
+// TH SarabunIT๙ วาดเลข 0-9 เป็นรูปเลขไทย ช่วงลิงก์/รหัสที่มีตัวเลขจึงใช้ TH SarabunPSK (หน้าตาเดียวกัน แต่เลขเป็นอารบิก)
+const PSK = '<w:rFonts w:ascii="TH SarabunPSK" w:eastAsia="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK"/>';
+const run1 = (s, rpr) => (s === '' ? '' : `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}${t(s)}</w:r>`);
+// แยกข้อความเป็น [ข้อความ, เป็นช่วงลิงก์/รหัสที่มีเลขหรือไม่]
+export const latinPieces = (s) => String(s).split(LATIN).map((x, i) => [x, i % 2 === 1 && /[0-9]/.test(x)]).filter(([x]) => x !== '');
+const run = (s, rpr = '') => latinPieces(s).map(([x, latin]) => run1(x, latin ? PSK + rpr : rpr)).join('');
 const label = (s) => run(s, '<w:rStyle w:val="HeadLabel"/>');
 const dotted = (s) => run(s, '<w:u w:val="dotted"/>');
 const dottedTab = '<w:r><w:rPr><w:u w:val="dotted"/></w:rPr><w:tab/></w:r>';
@@ -53,6 +63,17 @@ function tableRows(p) {
   return p.split('\n').map((l) => l.trim()).filter(Boolean)
     .map((l) => l.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()));
 }
+// คอลัมน์ตัวเลข (จำนวน ราคา) จัดชิดขวา · ยกเว้นลำดับ รหัส ปี และเลขที่ขึ้นต้นด้วย 0 (เบอร์โทร)
+const NUM_CELL = /^(?:[1-9][0-9,]*|0)(?:\.[0-9]+)?(?: ?บาท)?$/;
+const NOT_AMOUNT = /^(?:ที่|ลำดับ|ข้อ|ปี|พ\.ศ\.|วันที่|ชั้น|ห้อง)|เลข|รหัส|โทร/;
+export function numCols(rows) {
+  const n = Math.max(0, ...rows.map((r) => r.length));
+  const val = (r, k) => toArabicDigits(r[k] ?? '').replace(/\*\*|__/g, '').replace(/\u00A0/g, ' ').trim();
+  return [...Array(n)].map((_, k) => {
+    const body = rows.slice(1).map((r) => val(r, k)).filter((v) => v && v !== '-');
+    return body.length > 0 && !NOT_AMOUNT.test(val(rows[0], k)) && body.every((v) => NUM_CELL.test(v));
+  });
+}
 // ตารางเส้นทึบ กว้างเต็มพื้นที่พิมพ์ แบ่งคอลัมน์ตามความยาวข้อความ
 function gridTable(p, textWidth, extra = '') {
   const rows = tableRows(p); if (!rows.length) return '';
@@ -62,8 +83,9 @@ function gridTable(p, textWidth, extra = '') {
   const sum = need.reduce((a, b) => a + b, 0);
   const cols = need.map((w) => Math.floor((w / sum) * textWidth));
   cols[n - 1] += textWidth - cols.reduce((a, b) => a + b, 0);
+  const right = numCols(rows);
   const B = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((k) => `<w:${k} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`).join('');
-  const trs = rows.map((r) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((v, k) => `<w:tc><w:tcPr><w:tcW w:w="${cols[k]}" w:type="dxa"/></w:tcPr>${para('TableText', richRuns(v))}</w:tc>`).join('')}</w:tr>`);
+  const trs = rows.map((r) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((v, k) => `<w:tc><w:tcPr><w:tcW w:w="${cols[k]}" w:type="dxa"/></w:tcPr>${para('TableText', richRuns(v), right[k] ? '<w:jc w:val="right"/>' : '')}</w:tc>`).join('')}</w:tr>`);
   return `<w:tbl><w:tblPr><w:tblW w:w="${textWidth}" w:type="dxa"/><w:tblBorders>${B}</w:tblBorders><w:tblLayout w:type="fixed"/>`
     + `<w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="0000"/></w:tblPr>`
     + `<w:tblGrid>${cols.map((c) => `<w:gridCol w:w="${c}"/>`).join('')}</w:tblGrid>${trs.join('')}</w:tbl>${para('TableText', '', extra)}`;
@@ -74,6 +96,9 @@ function bodyPara(style, p, extra, textWidth) {
   if (isTable(p)) return gridTable(p, textWidth, extra);
   return para(style, richRuns(p), extra);
 }
+
+// ย่อหน้าที่อยู่ก่อนตาราง: เว้นใต้ย่อหน้า 6 พอยต์ ไม่ให้เส้นตารางชิดข้อความ
+const gapIfTable = (next) => (next !== undefined && isTable(next) ? '<w:spacing w:after="120"/>' : '');
 
 // ---------- ระยะขอบกระดาษ (ซม.) ค่าเริ่มต้นตามแม่แบบ: บน 1.5 ล่าง 2 ซ้าย 3 ขวา 2 ----------
 export const MARGIN_DEFAULT = { top: 1.5, bottom: 2, left: 3, right: 2 };
@@ -101,23 +126,25 @@ export function signBlock(signer, X) {
 
 function bodyParas(list, X, style = 'Body', keepLast = false, tw = TEXT_W) {
   const ps = lines(list).map(X.fix);
-  return ps.map((p, i) => bodyPara(style, p, keepLast && i === ps.length - 1 ? '<w:keepNext/>' : '', tw)).join('');
+  return ps.map((p, i) => bodyPara(style, p, (keepLast && i === ps.length - 1 ? '<w:keepNext/>' : '') + gapIfTable(ps[i + 1]), tw)).join('');
 }
 
 // ---------- บันทึกข้อความ ----------
+// ชื่อส่วนราชการยาวเกินบรรทัด: บรรทัดที่สองเริ่มตรงกับข้อความบรรทัดแรก (2.6 ซม. พ้นคำว่า "ส่วนราชการ")
+const DEPT_IND = '<w:ind w:left="1474" w:hanging="1474"/>';
 export const SALUTES = ['เรียน', 'เสนอ', 'กราบเรียน'];
 export function memoXml(d, X, tw = TEXT_W) {
   const date = X.raw(memoDate(d.date, d.dateMode));
+  const ps = [...lines(d.paras), ...lines(d.closing)].map(X.fix);
   const out = [
-    para('MemoHead', label('ส่วนราชการ') + dotted(`  ${X.fix(d.dept)}`) + dottedTab),
+    para('MemoHead', label('ส่วนราชการ') + dottedTab + dotted(X.fix(d.dept)) + dottedTab, DEPT_IND),
     para('MemoHeadNoDate', label('ที่') + dotted(`  ${X.fix(d.no)}`) + dottedTab + label('วันที่') + dotted(`  ${date}`) + dottedTab),
     para('MemoSubject', label('เรื่อง') + dottedTab + dotted(X.fix(d.subject)) + dottedTab),
-    para('Salutation', run(`${SALUTES.includes(d.salute) ? d.salute : 'เรียน'} ${X.fix(d.to)}`)),
+    para('Salutation', run(`${SALUTES.includes(d.salute) ? d.salute : 'เรียน'} ${X.fix(d.to)}`), gapIfTable(ps[0])),
   ];
   // ย่อหน้าสุดท้ายของเนื้อหา + ย่อหน้าสรุป ให้อยู่หน้าเดียวกับผู้ลงนาม
-  const ps = [...lines(d.paras), ...lines(d.closing)].map(X.fix);
   const keepFrom = Math.max(0, ps.length - lines(d.closing).length - 1);
-  out.push(ps.map((p, i) => bodyPara('Body', p, i >= keepFrom ? '<w:keepNext/>' : '', tw)).join(''));
+  out.push(ps.map((p, i) => bodyPara('Body', p, (i >= keepFrom ? '<w:keepNext/>' : '') + gapIfTable(ps[i + 1]), tw)).join(''));
   out.push(signBlock(d.signer, X));
   return out.join('');
 }
@@ -199,7 +226,7 @@ function orderXml(d, X, tw = TEXT_W) {
     du.forEach((x, j) => out.push(para('Duty', run(j === 0 && !/^มีหน้าที่/.test(x) ? `มีหน้าที่ ${x}` : x))));
   });
   // ย่อหน้าท้ายคำสั่งให้อยู่หน้าเดียวกับวันที่สั่งและผู้ลงนาม
-  out.push(lines(d.closing).map(X.fix).map((p) => bodyPara('Body', p, '<w:keepNext/>', tw)).join(''));
+  out.push(lines(d.closing).map(X.fix).map((p, i, a) => bodyPara('Body', p, `<w:keepNext/>${gapIfTable(a[i + 1])}`, tw)).join(''));
   out.push(para('SignDate', run(X.raw(`สั่ง ณ วันที่ ${orderDate(d.date, d.dateMode)}`))));
   out.push(signBlock(d.signer, X));
   return out.join('');
@@ -258,6 +285,9 @@ export async function buildDocx(doc, { JSZip, template, output = 'blob' }) {
   if (doc.margins) {                      // ระยะขอบที่ผู้ใช้ตั้งเอง (ริบบอน เค้าโครง)
     const m = marginsOf(doc); const tw = (v) => Math.round(v * TW);
     out = out.replace(/<w:pgMar [^>]*\/>/, `<w:pgMar w:top="${tw(m.top)}" w:right="${tw(m.right)}" w:bottom="${tw(m.bottom)}" w:left="${tw(m.left)}" w:header="567" w:footer="567" w:gutter="0"/>`);
+  }
+  if (doc.thaiDigits !== false) {         // เลขหน้าเป็นเลขไทย (เหมือนชุดเบิก) ไม่ขึ้นกับฟอนต์ในเครื่อง
+    out = out.replace(/<w:pgMar [^>]*\/>/, (m) => `${m}<w:pgNumType w:fmt="thaiNumbers"/>`);
   }
   zip.file('word/document.xml', out);
   if (doc.margins) {                      // จุดแท็บของหัวบันทึกและผู้ลงนามตามความกว้างพื้นที่พิมพ์ใหม่

@@ -383,7 +383,8 @@ mark.hole { background: #fde7b0; color: inherit; border-radius: 3px; }
 .p-block { margin-top: 8px; outline: none; cursor: pointer; border-radius: 3px; }
 .p-block:focus { box-shadow: 0 0 0 2px #7aa7dd; }
 .p-pb { border-top: 2px dashed #9fb3cc; text-align: center; color: #4a6a92; font: 13px/1.5 system-ui, sans-serif; margin: 12px 0; }
-.p-grid { width: 100%; border-collapse: collapse; }
+.p-grid { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.p-grid td.num { text-align: right; }
 .p-grid td { border: 1px solid #000; padding: 0 .18cm; vertical-align: top; }
 .p-add { display: block; font: 13px/1.5 system-ui, sans-serif; border: 1px dashed #9fb3cc; background: #f6f9fd; color: var(--navy-2); border-radius: 6px; padding: 1px 10px; margin: 6px 0 0 calc(var(--cm) * 2.5); cursor: pointer; }
 .p-sign { position: relative; padding-top: calc(1.31em * 3); }
