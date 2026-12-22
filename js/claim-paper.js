@@ -6,7 +6,7 @@ import { cleanText, toThaiDigits, MONTHS } from './thai.js';
 import {
   FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, isLinked, tripDates, roundBaht, claimAdvice, mealDaysPath, fmtNum, bahtText,
   fullDate, shortDate, dateRangeText, num,
-} from './claim.js?v=13';
+} from './claim.js?v=14';
 import { memoBody, PLAIN } from './paper.js?v=8';
 import { markup } from './nobreak.js?v=5';
 

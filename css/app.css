@@ -102,6 +102,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--navy-2); ou
 .pv-head { padding: 0 4px 4px; }
 .pv { flex: 1; overflow: auto; background: #8b95a3; border-radius: var(--r); padding: 8px; }
 .pv .docx-wrapper { background: transparent !important; padding: 8px 0 !important; }
+/* ครุฑหัวบันทึก: ยึดมุมซ้ายบนของพื้นที่พิมพ์เหมือนใน Word · แท็บหัวบันทึกใช้ค่าจาก fixMemoTabs */
+.pv p.docx_memotitle { position: relative; }
+.pv p.docx_memotitle div { position: absolute !important; left: 0 !important; top: 0 !important; }
+.pv p[class^="docx_memo"] .docx-tab-stop { word-spacing: var(--tab, normal) !important; }
 .pv .docx-wrapper > section.docx { box-shadow: 0 2px 8px rgba(0,0,0,.25); margin-bottom: 12px !important; }
 .ai-box { border-color: #c9d7ea; background: #f6f9fd; }
 .para { display: flex; gap: 6px; align-items: flex-start; margin-top: 8px; }

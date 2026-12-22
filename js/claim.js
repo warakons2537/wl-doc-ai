@@ -817,7 +817,7 @@ function formBk111(doc, c, X, car) {        // รถ ๑ คัน = ๑ ใบ
   ];
   const nb = '<w:top w:val="nil"/><w:bottom w:val="nil"/>';
   const out = [
-    P(R('แบบ บก ๑๑๑', { b: true }), { jc: 'right' }),
+    P(R(X.raw('แบบ บก ๑๑๑'), { b: true }), { jc: 'right' }),
     P(R('ใบรับรองแทนใบเสร็จรับเงิน', { b: true, sz: 36 }), { jc: 'center' }),
     fill(['วันที่', { v: p.d ? String(p.d) : '', to: 5900, raw: true }, 'เดือน', { v: p.m ? MONTHS[p.m - 1] : '', to: 7700 }, 'พ.ศ.', { v: p.y ? String(p.y) : '', to: 9071, raw: true }], X, { left: 4536 }),
     P(R(`ส่วนราชการ  ${X.fix(school)}`), { jc: 'center', before: 240, after: 120 }),
@@ -862,7 +862,7 @@ function evidencePage(doc, c, X, students) {
   const rows = students ? k.sRows : k.tRows;
   const S = doc.signers || {};
   const out = [];
-  out.push(P(TAB() + R(X.fix(`หลักฐานการจ่ายเงินค่าใช้จ่ายในการเดินทางไปราชการ${students ? ' (สำหรับนักเรียน)' : ''}`), { b: true }) + TAB() + R('แบบ ๘๗๐๘ ส่วนที่ ๒'),
+  out.push(P(TAB() + R(X.fix(`หลักฐานการจ่ายเงินค่าใช้จ่ายในการเดินทางไปราชการ${students ? ' (สำหรับนักเรียน)' : ''}`), { b: true }) + TAB() + R(X.raw('แบบ ๘๗๐๘ ส่วนที่ ๒')),
     { tabs: [['center', LW / 2], ['right', LW]], pageBreak: !!students }));
   out.push(P(R('ชื่อส่วนราชการ', { b: true }) + R(` ${X.fix(cleanText(doc.fromPlace))} `, { u: 'dotted' }) + R('อำเภอ', { b: true }) + R(` ${X.fix(cleanText(doc.district))} `, { u: 'dotted' }) + R('จังหวัด', { b: true }) + R(` ${X.fix(cleanText(doc.province))} `, { u: 'dotted' }), { jc: 'center' }));
   out.push(P(R('ประกอบใบเบิกค่าใช้จ่ายในการเดินทางของ', { b: true }) + R(` ${X.fix(nm(c.requester?.name))}${students ? ' และนักเรียน' : ''} `, { u: 'dotted' }) + R('ลงวันที่', { b: true }) + R(` ${X.raw(p.d || '')} `, { u: 'dotted' }) + R('เดือน', { b: true }) + R(` ${p.m ? MONTHS[p.m - 1] : ''} `, { u: 'dotted' }) + R('พ.ศ.', { b: true }) + R(` ${X.raw(p.y || '')} `, { u: 'dotted' }), { jc: 'center', after: 60 }));
