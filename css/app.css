@@ -612,3 +612,8 @@ mark.hole { background: #fde7b0; color: inherit; border-radius: 3px; }
 .wiz-rv > * { display: flex; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
 .wiz-rv input { width: 22px; height: 22px; flex: none; margin: 2px 0 0; } .wiz-rv label > span { display: grid; min-width: 0; } .wiz-rv small, .wiz-rv .none { color: var(--muted); } .wiz-rv .none { padding-left: 34px; }
 .wiz-stay { border: 1px solid var(--line); border-radius: 10px; margin: 12px 0 0; padding: 6px 12px; } .wiz-stay label { display: flex; min-height: 44px; align-items: center; gap: 8px; } .wiz [data-yes] { margin-left: auto; }
+
+/* ---------- ร่างกับ Claude ---------- */
+.as-claude { margin-top: 8px; }
+.cl-steps { margin: 0 0 8px; padding-left: 1.4em; }
+#cltext { width: 100%; font-size: 16px; margin: 6px 0; }
