@@ -11,7 +11,7 @@ import { openWizard, yearsOf } from './wizard.js?v=3';
 import * as P from './paper.js?v=7';
 import * as CP from './claim-paper.js?v=11';
 import * as NB from './nobreak.js?v=5';
-import { claudePrompt } from './claude-prompt.js?v=1';
+import { claudePrompt } from './claude-prompt.js?v=2';
 import { SUPABASE_URL } from './config.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -375,7 +375,7 @@ function openClaude() {
     school: S.ctx.school, blank: blankDoc(S.type, S.ctx), people: S.people, uid: S.me.id,
     project: new URL(SUPABASE_URL).hostname.split('.')[0], hasFile: !!S.attach,
   });
-  dialog('ร่างกับ Claude', `<ol class="cl-steps"><li>กด <b>เปิด Claude</b> แล้ววางข้อความในช่องแชท</li><li>${S.attach ? 'แนบไฟล์ต้นเรื่องในแชทอีกครั้ง แล้วส่ง' : 'แนบหนังสือต้นเรื่องได้ถ้ามี แล้วส่ง'}</li><li>ตรวจร่าง แล้วพิมพ์ว่า <b>บันทึก</b></li><li>กลับมาที่แอป เอกสารจะอยู่ใน "ล่าสุด"</li></ol>
+  dialog('ร่างกับ Claude', `<ol class="cl-steps"><li>กด <b>เปิด Claude</b> แล้ววางข้อความในช่องแชท</li><li>${S.attach ? 'แนบไฟล์ต้นเรื่องในแชทอีกครั้ง แล้วส่ง' : 'แนบหนังสือต้นเรื่องได้ถ้ามี แล้วส่ง'}</li><li>ถ้า Claude ขออนุญาตใช้ Supabase ให้กด <b>อนุญาต</b></li><li>กลับมาที่แอป เอกสารจะอยู่ใน "ล่าสุด" ตรวจแล้วดาวน์โหลด</li></ol>
     <p class="small" id="clmsg" role="status">กำลังคัดลอก…</p>
     <textarea id="cltext" rows="5" readonly aria-label="ข้อความสำหรับวางใน Claude">${esc(text)}</textarea>
     <button type="button" class="btn small" id="clcopy">คัดลอกอีกครั้ง</button>`, () => {
