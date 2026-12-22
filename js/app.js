@@ -8,10 +8,11 @@ import { findHoles, fillHoles } from './holes.js';
 import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim, claimAdvice, runAdvice, prefillClaim } from './claim.js?v=13';
 import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=13';
 import { openWizard, yearsOf } from './wizard.js?v=3';
-import * as P from './paper.js?v=7';
-import * as CP from './claim-paper.js?v=11';
+import * as P from './paper.js?v=8';
+import * as CP from './claim-paper.js?v=12';
 import * as NB from './nobreak.js?v=5';
-import { claudePrompt } from './claude-prompt.js?v=1';
+import { thaiJustify } from './thai-justify.js?v=1';
+import { claudePrompt } from './claude-prompt.js?v=2';
 import { SUPABASE_URL } from './config.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -375,7 +376,7 @@ function openClaude() {
     school: S.ctx.school, blank: blankDoc(S.type, S.ctx), people: S.people, uid: S.me.id,
     project: new URL(SUPABASE_URL).hostname.split('.')[0], hasFile: !!S.attach,
   });
-  dialog('ร่างกับ Claude', `<ol class="cl-steps"><li>กด <b>เปิด Claude</b> แล้ววางข้อความในช่องแชท</li><li>${S.attach ? 'แนบไฟล์ต้นเรื่องในแชทอีกครั้ง แล้วส่ง' : 'แนบหนังสือต้นเรื่องได้ถ้ามี แล้วส่ง'}</li><li>ตรวจร่าง แล้วพิมพ์ว่า <b>บันทึก</b></li><li>กลับมาที่แอป เอกสารจะอยู่ใน "ล่าสุด"</li></ol>
+  dialog('ร่างกับ Claude', `<ol class="cl-steps"><li>กด <b>เปิด Claude</b> แล้ววางข้อความในช่องแชท</li><li>${S.attach ? 'แนบไฟล์ต้นเรื่องในแชทอีกครั้ง แล้วส่ง' : 'แนบหนังสือต้นเรื่องได้ถ้ามี แล้วส่ง'}</li><li>ถ้า Claude ขออนุญาตใช้ Supabase ให้กด <b>อนุญาต</b></li><li>กลับมาที่แอป เอกสารจะอยู่ใน "ล่าสุด" ตรวจแล้วดาวน์โหลด</li></ol>
     <p class="small" id="clmsg" role="status">กำลังคัดลอก…</p>
     <textarea id="cltext" rows="5" readonly aria-label="ข้อความสำหรับวางใน Claude">${esc(text)}</textarea>
     <button type="button" class="btn small" id="clcopy">คัดลอกอีกครั้ง</button>`, () => {
@@ -637,7 +638,7 @@ function drawPaper() {
     $$('#paper select, #paper .p-add, #paper .rowtools button, #paper .gtools button').forEach((el) => { el.disabled = true; });
   }
   bindRibbon($('#rbwrap')); bindAi(); bindPaper($('#paper'));
-  fitPaper(); updateHoles(); paperStats();
+  fitPaper(); justifyPaper(); updateHoles(); paperStats();
   window.scrollTo(0, y);
 }
 
@@ -653,7 +654,7 @@ function drawClaimPaper() {
     $$('#paper select, #paper .p-add, #paper .cp-tool').forEach((el) => { el.disabled = true; });
   }
   bindClaimRibbon($('#rbwrap')); bindClaimSide(); bindPaper($('#paper')); bindClaimPaper($('#paper'));
-  fitPaper(); updateClaimSide(); claimStats();
+  fitPaper(); justifyPaper(); updateClaimSide(); claimStats();
 }
 // ผู้ใช้เริ่มแก้ช่องที่ระบบเขียนให้ (เรื่อง/เนื้อหาบันทึก หมายเหตุ ๘๗๐๘ หมายเหตุ บก ๑๑๑)
 function claimTake(el) {
@@ -681,7 +682,7 @@ function syncClaim() {
     if (x.innerHTML !== y.innerHTML) x.innerHTML = y.innerHTML;
     if (x.hasAttribute('aria-pressed')) x.setAttribute('aria-pressed', y.getAttribute('aria-pressed'));
   });
-  updateClaimSide(); claimStats();
+  justifyPaper(); updateClaimSide(); claimStats();
 }
 function redrawKeepFocus() {
   const el = document.activeElement?.closest?.('#paper [data-p]');
@@ -1017,6 +1018,7 @@ function bindPaper(paper) {
     document.execCommand('insertText', false, el.classList.contains('multi') ? text : parts.join(' '));
   });
   paper.addEventListener('drop', (e) => { e.preventDefault(); });
+  paper.addEventListener('focusout', justifySoon);
   paper.addEventListener('change', (e) => {
     const s = e.target.closest('select[data-p]'); if (!s) return;
     pushUndo(); setPath(S.doc, s.dataset.p, s.value); changed();
@@ -1158,6 +1160,23 @@ function insertPara(text) {
 // ---------- ซูม โหมด ไม้บรรทัด สถิติ ----------
 const CM = 37.795;
 function zoomOf() { return Number($('#zoomer')?.style.zoom) || 1; }
+// กระจายแบบไทยในหน้าแก้ไข: เว้นย่อหน้าที่กำลังพิมพ์ (จัดใหม่เมื่อออกจากช่อง) และทำเฉพาะย่อหน้าที่เปลี่ยน
+let justTimer;
+const justifySoon = () => { clearTimeout(justTimer); justTimer = setTimeout(justifyPaper, 400); };
+function justifyPaper() {
+  const act = document.activeElement;
+  $$('#paper .p-para, #paper .p-duty, #paper .just').forEach((el) => {
+    if (el === act || el.contains(act)) return;
+    const key = `${el.offsetWidth}|${el.innerHTML}`; if (el.justKey === key) return;
+    const keep = S.range && el.contains(S.range.startContainer) && el.contains(S.range.endContainer);
+    const at = (n, o) => { const r = document.createRange(); r.selectNodeContents(el); r.setEnd(n, o); return r.toString().length; };
+    const pos = keep ? [at(S.range.startContainer, S.range.startOffset), at(S.range.endContainer, S.range.endOffset)] : null;
+    thaiJustify(el);
+    if (pos) S.range = P.textRange(el, ...pos);                 // ตำแหน่งที่เลือกไว้ก่อนกดปุ่มบนริบบอนยังใช้ได้
+    el.justKey = `${el.offsetWidth}|${el.innerHTML}`;
+  });
+}
+document.fonts?.ready.then(() => { $$('#paper .p-para, #paper .p-duty, #paper .just').forEach((el) => { el.justKey = ''; }); justifyPaper(); });
 function fitPaper() {
   const z = $('#zoomer'); const desk = $('#desk'); if (!z || !desk) return;
   let k = S.pz;
@@ -1663,6 +1682,14 @@ function fixSymbols(root) {
   });
 }
 
+// ตัวแสดงไฟล์ Word ไม่รู้จัก thaiDistribute: เปลี่ยนเป็น both เฉพาะสำเนาที่ใช้แสดง แล้วค่อยกระจายแบบไทยเอง
+async function forPreview(blob) {
+  const zip = await window.JSZip.loadAsync(blob);
+  for (const f of ['word/document.xml', 'word/styles.xml']) {
+    const x = await zip.file(f).async('string'); zip.file(f, x.replaceAll('"thaiDistribute"', '"both"'));
+  }
+  return zip.generateAsync({ type: 'blob' });
+}
 async function preview(force) {
   const box = $('#pv'); if (!box) return;
   const pane = box.closest('.pane');             // ตัวอย่างในหน้าต่างย่อย (หน้าแก้แบบกระดาษ) ไม่มี .pane
@@ -1670,7 +1697,7 @@ async function preview(force) {
   if (!visible && !force) return;
   const seq = ++pvSeq;
   try {
-    const blob = await makeBlob();
+    const blob = await forPreview(await makeBlob());
     if (seq !== pvSeq || !window.docx) return;
     const tmp = document.createElement('div');
     await window.docx.renderAsync(blob, tmp, null, { inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: true, renderHeaders: true, renderFooters: true, useBase64URL: true, experimental: true });
@@ -1679,6 +1706,7 @@ async function preview(force) {
     fixSymbols(tmp);
     box.replaceChildren(...tmp.childNodes);
     fitPreview();
+    box.querySelectorAll('p').forEach((p) => { if (getComputedStyle(p).textAlign === 'justify') thaiJustify(p); });
   } catch (e) { console.error(e); box.innerHTML = `<p class="muted center">${esc(e.message)}</p>`; }
 }
 function fitPreview() {

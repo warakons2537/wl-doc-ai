@@ -199,15 +199,19 @@ export function atEnd(el) {
 }
 // วางเคอร์เซอร์ที่ตำแหน่งข้อความ a (ถึง b ถ้าให้มา)
 export function setCaret(el, a, b = a) {
+  el.focus({ preventScroll: true });
+  const r = textRange(el, a, b);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+}
+export function textRange(el, a, b = a) {
   const pos = (off) => {
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; let acc = 0;
     while ((n = w.nextNode())) { const L = n.nodeValue.length; if (acc + L >= off) return [n, off - acc]; acc += L; }
     return [el, el.childNodes.length];
   };
-  el.focus({ preventScroll: true });
   const r = document.createRange(); const [sn, so] = pos(a); const [en, eo] = pos(b);
   r.setStart(sn, so); r.setEnd(en, eo);
-  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  return r;
 }
 // ตัดข้อความในช่องที่ตำแหน่งเคอร์เซอร์: คืน [ก่อน, หลัง] เป็นข้อความรูปแบบ (ไม่แก้ DOM)
 export function splitAtCaret(el, rich) {

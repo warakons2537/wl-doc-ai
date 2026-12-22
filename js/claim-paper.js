@@ -7,7 +7,7 @@ import {
   FUNDS, KINDS, estimateRows, estimateTotal, memoView, memoAuto, claimCalc, claimNotes, bkNote, bkLabel, isLinked, tripDates, roundBaht, claimAdvice, mealDaysPath, fmtNum, bahtText,
   fullDate, shortDate, dateRangeText, num,
 } from './claim.js?v=13';
-import { memoBody, PLAIN } from './paper.js?v=7';
+import { memoBody, PLAIN } from './paper.js?v=8';
 import { markup } from './nobreak.js?v=5';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
