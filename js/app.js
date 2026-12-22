@@ -5,11 +5,11 @@ import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim, claimAdvice, runAdvice, prefillClaim } from './claim.js?v=13';
-import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=13';
-import { openWizard, yearsOf } from './wizard.js?v=3';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim, claimAdvice, runAdvice, prefillClaim } from './claim.js?v=14';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=14';
+import { openWizard, yearsOf } from './wizard.js?v=4';
 import * as P from './paper.js?v=8';
-import * as CP from './claim-paper.js?v=12';
+import * as CP from './claim-paper.js?v=13';
 import * as NB from './nobreak.js?v=5';
 import { thaiJustify } from './thai-justify.js?v=1';
 import { claudePrompt } from './claude-prompt.js?v=2';
@@ -1682,6 +1682,24 @@ function fixSymbols(root) {
   });
 }
 
+// หัวบันทึกในตัวอย่าง: ตัวแสดงไฟล์ Word คำนวณแท็บของย่อหน้าที่มีเยื้องผิด จึงคำนวณเองตามจุดแท็บในแม่แบบ
+// (เยื้องแขวน · กึ่งกลางสำหรับ "วันที่" · ขอบขวา) ส่งค่าผ่าน --tab เพราะตัวแสดงจะเขียน word-spacing ทับภายหลัง
+function fixMemoTabs(root) {
+  root.querySelectorAll('p.docx_memohead, p.docx_memoheadnodate, p.docx_memosubject').forEach((p) => {
+    const tabs = [...p.querySelectorAll('.docx-tab-stop')]; if (!tabs.length) return;
+    tabs.forEach((s) => { s.textContent = '\u00A0'; s.style.setProperty('--tab', '0px'); });
+    const cs = getComputedStyle(p); const ind = parseFloat(cs.marginLeft) || 0;
+    const box = p.getBoundingClientRect(); const z = box.width / p.offsetWidth; const full = p.offsetWidth + ind;
+    const stops = [ind, p.classList.contains('docx_memoheadnodate') ? full / 2 : 0, full];
+    tabs.forEach((s) => {
+      const r = [...s.getClientRects()].pop(); if (!r) return;
+      const x = (r.left - box.left) / z + ind;
+      const stop = stops.find((v) => v > x + 1); if (!stop) return;
+      s.style.setProperty('--tab', `${Math.max(0, stop - x - r.width / z - (stop === full ? 1 : 0))}px`);   // เผื่อ 1px กันตกบรรทัด
+    });
+  });
+}
+
 // ตัวแสดงไฟล์ Word ไม่รู้จัก thaiDistribute: เปลี่ยนเป็น both เฉพาะสำเนาที่ใช้แสดง แล้วค่อยกระจายแบบไทยเอง
 async function forPreview(blob) {
   const zip = await window.JSZip.loadAsync(blob);
@@ -1706,6 +1724,8 @@ async function preview(force) {
     fixSymbols(tmp);
     box.replaceChildren(...tmp.childNodes);
     fitPreview();
+    await document.fonts.ready; if (seq !== pvSeq) return;   // วัดตำแหน่งหลังฟอนต์พร้อม
+    fixMemoTabs(box);
     box.querySelectorAll('p').forEach((p) => { if (getComputedStyle(p).textAlign === 'justify') thaiJustify(p); });
   } catch (e) { console.error(e); box.innerHTML = `<p class="muted center">${esc(e.message)}</p>`; }
 }

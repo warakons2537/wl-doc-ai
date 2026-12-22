@@ -3,8 +3,8 @@
 import { cleanText, MONTHS, toArabicDigits, todayISO, toThaiDigits } from './thai.js';
 import { docFromForm, forms, isCommittee } from './templates.js?v=2';
 import { findHoles, fillHoles } from './holes.js';
-import { bahtText, blankStay, blankTrip, checkClaim, claimAdvice, claimCalc, carsOf, estimateTotal, fmtNum, nextDayTrip, num, remainingAfter, runAdvice, shortDate, syncLinks } from './claim.js?v=13';
-import { drawClaimEditor } from './claim-ui.js?v=13';
+import { bahtText, blankStay, blankTrip, checkClaim, claimAdvice, claimCalc, carsOf, estimateTotal, fmtNum, nextDayTrip, num, remainingAfter, runAdvice, shortDate, syncLinks } from './claim.js?v=14';
+import { drawClaimEditor } from './claim-ui.js?v=14';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
