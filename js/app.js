@@ -1,16 +1,18 @@
 // WL เอกสาร AI — ร่างบันทึกข้อความและคำสั่ง โรงเรียนบ้านวังลึก(ยุวนาฏชนูทิศ)
 import * as db from './db.js?v=2';
-import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=9';
+import { buildDocx, PAGE_BREAK, isTable, MARGIN_DEFAULT, MARGIN_LR_MAX, marginsOf, SALUTES } from './docx.js?v=10';
 import { cleanText, memoDate, todayISO } from './thai.js';
 import { blankDoc, forms, docFromForm, formText, ROLES, TYPE_NAME, AUTHORITY, isCommittee } from './templates.js?v=2';
 import { checkDoc, replaceFirst } from './check.js';
 import { findHoles, fillHoles } from './holes.js';
-import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim, claimAdvice, runAdvice, prefillClaim } from './claim.js?v=12';
-import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=12';
-import { openWizard, yearsOf } from './wizard.js?v=2';
-import * as P from './paper.js?v=6';
-import * as CP from './claim-paper.js?v=10';
-import * as NB from './nobreak.js?v=4';
+import { blankClaim, buildClaimDocx, checkClaim, pageOrder, estimateTotal, remainingAfter, claimCalc, fmtNum, shortDate, memoView, ensureVehicles, syncLinks, linkClaim, claimAdvice, runAdvice, prefillClaim } from './claim.js?v=13';
+import { drawClaimEditor, claimTitle, mapFromFile } from './claim-ui.js?v=13';
+import { openWizard, yearsOf } from './wizard.js?v=3';
+import * as P from './paper.js?v=7';
+import * as CP from './claim-paper.js?v=11';
+import * as NB from './nobreak.js?v=5';
+import { claudePrompt } from './claude-prompt.js?v=1';
+import { SUPABASE_URL } from './config.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -290,6 +292,7 @@ function assistPanel() {
         <label class="check small"><input type="checkbox" id="web" ${S.web ? 'checked' : ''}> ค้นตัวอย่างจากเว็บ</label>
         <button class="btn primary" id="draft">ให้ AI ร่าง</button>
       </div>
+      ${S.me.role === 'admin' ? '<button class="btn wide as-claude" id="toclaude">ร่างกับ Claude (งานยาก)</button>' : ''}
       <p class="as-note">ร่างจาก AI · ตรวจก่อนใช้งานจริงเสมอ · ไม่ควรใส่ข้อมูลส่วนตัวของนักเรียน</p>
     </div>`;
 }
@@ -310,7 +313,7 @@ function goHome() {
     </div>
     <div id="recent"><p class="muted small">กำลังโหลด…</p></div>
   </div>`;
-  app.innerHTML = shell('home', main, assistPanel());
+  app.innerHTML = `${shell('home', main, assistPanel())}<div id="sheet"></div>`;
   bindTop();
   $$('[data-new]').forEach((b) => {
     b.onclick = guard(async () => {
@@ -341,6 +344,7 @@ function bindAssist() {
     if (S.view !== 'home' || !$('#brief')) return;
     S.brief = $('#brief').value; redrawAssist();
   });
+  if ($('#toclaude')) $('#toclaude').onclick = openClaude;
   $('#draft').onclick = guard(async (e) => {
     const brief = $('#brief').value.trim();
     if (brief.length < 5 && !S.selForm && !S.attach) throw new Error('พิมพ์สิ่งที่ต้องการก่อน เช่น ขออนุญาตไปอบรม... วันที่...');
@@ -362,6 +366,27 @@ function bindAssist() {
     S.justDrafted = true;
     openDoc(doc, null);
   });
+}
+// ร่างกับ Claude: คัดลอกคำสั่งที่เตรียมไว้ แล้วเปิดแชทให้วาง (ลิงก์ใส่ข้อความภาษาไทยยาวไม่ได้ จึงใช้การวาง)
+function openClaude() {
+  S.brief = $('#brief').value;
+  const text = claudePrompt({
+    type: S.type, brief: S.brief.trim(), formText: S.selForm ? formText(S.selForm) : '', authority: AUTHORITY,
+    school: S.ctx.school, blank: blankDoc(S.type, S.ctx), people: S.people, uid: S.me.id,
+    project: new URL(SUPABASE_URL).hostname.split('.')[0], hasFile: !!S.attach,
+  });
+  dialog('ร่างกับ Claude', `<ol class="cl-steps"><li>กด <b>เปิด Claude</b> แล้ววางข้อความในช่องแชท</li><li>${S.attach ? 'แนบไฟล์ต้นเรื่องในแชทอีกครั้ง แล้วส่ง' : 'แนบหนังสือต้นเรื่องได้ถ้ามี แล้วส่ง'}</li><li>ตรวจร่าง แล้วพิมพ์ว่า <b>บันทึก</b></li><li>กลับมาที่แอป เอกสารจะอยู่ใน "ล่าสุด"</li></ol>
+    <p class="small" id="clmsg" role="status">กำลังคัดลอก…</p>
+    <textarea id="cltext" rows="5" readonly aria-label="ข้อความสำหรับวางใน Claude">${esc(text)}</textarea>
+    <button type="button" class="btn small" id="clcopy">คัดลอกอีกครั้ง</button>`, () => {
+    S.claudeOut = true; window.open('https://claude.ai/new', '_blank', 'noopener');
+  }, 'เปิด Claude');
+  const copy = async () => {
+    let ok = true;
+    try { await navigator.clipboard.writeText(text); } catch { ok = false; }
+    const m = $('#clmsg'); if (m) m.textContent = ok ? '✓ คัดลอกข้อความแล้ว' : 'คัดลอกให้ไม่ได้ กดค้างที่ข้อความด้านล่าง เลือกทั้งหมด แล้วคัดลอก';
+  };
+  $('#clcopy').onclick = copy; copy();
 }
 function redrawAssist() {
   const box = $('.assist'); if (!box) return;
@@ -1565,6 +1590,8 @@ async function saveNow() {
   try { await saving; } finally { saving = null; }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S.view === 'editor') saveNow(); });
+// กลับจาก Claude: โหลดรายการ "ล่าสุด" ใหม่ ให้เห็นเอกสารที่เพิ่งบันทึก
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.claudeOut && S.view === 'home') loadRecent(); });
 
 const tplCache = {};
 async function template(type) {

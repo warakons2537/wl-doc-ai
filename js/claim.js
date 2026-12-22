@@ -3,9 +3,9 @@
 // ช่วง ข เบิกค่าเดินทาง (ต่อการเดินทาง ๑ ครั้ง): แบบ ๘๗๐๘ ส่วนที่ ๑ (๒ หน้า) → บก ๑๑๑ → หลักฐานการจ่ายเงิน ครู → นักเรียน
 // สร้างจากแม่แบบ templates/memo.docx เดิม (สไตล์ ครุฑ เลขหน้า) แล้วแบ่ง section ตามหน้า
 import { cleanText, toThaiDigits, memoDate, MONTHS, todayISO } from './thai.js';
-import { makeText, memoXml, t, esc, textW } from './docx.js?v=9';
+import { makeText, memoXml, t, esc, textW, latinPieces, arabicFont } from './docx.js?v=10';
 import { checkDoc } from './check.js';
-import { setNoBreak } from './nobreak.js?v=4';
+import { setNoBreak } from './nobreak.js?v=5';
 
 // ================================================================== ตัวเลขและวันที่
 const WORD = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
@@ -467,7 +467,7 @@ function rpr(o = {}) {
   if (o.sz) s += `<w:sz w:val="${o.sz}"/><w:szCs w:val="${o.sz}"/>`;
   return s ? `<w:rPr>${s}</w:rPr>` : '';
 }
-const R = (s, o = {}) => (s === '' || s === null || s === undefined ? '' : `<w:r>${rpr(o)}${t(s)}</w:r>`);
+const R = (s, o = {}) => (s === '' || s === null || s === undefined ? '' : latinPieces(s).map(([x, latin]) => `<w:r>${rpr(latin && !o.font ? { ...o, font: 'TH SarabunPSK' } : o)}${t(x)}</w:r>`).join(''));
 const TAB = (o = {}) => `<w:r>${rpr(o)}<w:tab/></w:r>`;
 const DTAB = TAB({ u: 'dotted' });
 const BR = '<w:r><w:br/></w:r>';
@@ -957,6 +957,7 @@ export async function buildClaimDocx(doc, { JSZip, template, output = 'blob' }) 
       const h = await zip.file(f).async('string');
       zip.file(f, h.replace(/<w:t>๒<\/w:t>/g, '<w:t>2</w:t>'));
     }
+    await arabicFont(zip);
   }
   const core = await zip.file('docProps/core.xml').async('string');
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
